@@ -173,12 +173,13 @@ class DialogoAnalisis(QDialog):
         for empresa, lista in anios.items():
             v.addWidget(etiqueta(f"•  {empresa}: años fiscales {', '.join(map(str, sorted(lista)))}"))
         self.chk_mercado = QCheckBox("Calcular WACC, ROIC y EVA (consulta en internet la tasa del Tesoro, la prima de "
-                                     "riesgo,\nel precio de la acción y su beta)")
+                                     "riesgo,\nel precio de la acción y las betas)")
         self.chk_mercado.setChecked(s.value("analisis_mercado", True, type=bool))
         v.addWidget(self.chk_mercado)
         v.addWidget(etiqueta("Fuentes: Departamento del Tesoro de EE. UU., Aswath Damodaran (NYU Stern) y Yahoo "
                              "Finance, que no es oficial. Solo se envía el ticker. Todos los supuestos se pueden "
-                             "cambiar en el Excel.", "sub"))
+                             "cambiar en el Excel: también si el WACC usa la beta de la industria o la de la "
+                             "empresa. La primera vez descarga la lista de industrias (8 MB).", "sub"))
         nombres = "-".join(list(anios)[:3]) or "empresa"
         self.txt_ruta = QLineEdit(os.path.join(s.value("carpeta_analisis", carpeta, type=str),
                                                f"Análisis financiero {nombres}.xlsx"))

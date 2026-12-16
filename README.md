@@ -260,6 +260,7 @@ columna:
 | `Horizontal` | Variación anual de cada partida y crecimiento compuesto |
 | `WACC` | Costo de capital, con supuestos editables |
 | `EVA` | NOPAT, capital invertido, ROIC y valor económico agregado |
+| `Betas Damodaran` | Betas por industria de cada año usado (una sola hoja para todas las empresas) |
 
 Solo están escritos los números de `Estados` y los supuestos (en azul). Lo
 demás son fórmulas: puedes seguir cualquier resultado hasta el informe, y si
@@ -271,13 +272,33 @@ Cómo se obtiene el WACC de cada año, a su fecha de cierre:
 |---|---|
 | Tasa libre de riesgo | Bono del Tesoro de EE. UU. a 10 años ([Treasury](https://home.treasury.gov)) |
 | Prima de riesgo | Prima implícita del S&P 500 ([Damodaran, NYU Stern](https://pages.stern.nyu.edu/~adamodar/)) |
-| Beta | 60 rendimientos mensuales frente al S&P 500, con ajuste de Blume (se puede quitar) |
+| Beta | La de su industria, apalancada con la deuda de la empresa; o la de la propia empresa |
 | Costo de la deuda | Intereses ÷ deuda; como mínimo, la tasa libre de riesgo |
 | Impuesto | Tasa legal de EE. UU.: 21% desde 2018 y 35% antes. La efectiva se muestra como referencia |
 | Pesos | Capitalización bursátil y deuda en libros |
 
+**Beta de la industria (la que se usa al generar el Excel).** Parte de la beta
+desapalancada y corregida por efectivo de la tabla
+[Levered and Unlevered Betas by Industry](https://pages.stern.nyu.edu/~adamodar/New_Home_Page/datafile/Betas.html)
+de Damodaran, la del último año terminado a cada cierre, y la apalanca con la
+fórmula de Hamada: beta desapalancada × [1 + (1 − impuesto) × D/E], con la
+deuda y la capitalización bursátil de la empresa. La industria es la que
+Damodaran asigna a la empresa; se puede cambiar en una lista desplegable.
+
+**Beta de la empresa.** 60 rendimientos mensuales frente al S&P 500, con ajuste
+de Blume (se puede quitar).
+
+En la hoja `WACC`, la fila «¿Qué beta usar?» elige entre las dos (1 = industria,
+0 = empresa) y recalcula el WACC y el EVA. Al final se ven ambos WACC.
+
 Ten en cuenta:
 
+- La beta de una industria es un promedio: no recoge negocios distintos dentro
+  de una empresa (Amazon figura como comercio minorista).
+- Hay tablas comparables desde el cierre de 2013. Si falta la de un año, o la
+  industria, ese año usa la beta de la empresa y el programa avisa.
+- La lista de empresas e industrias pesa 8 MB. Se descarga la primera vez y se
+  renueva cada 90 días.
 - Los ratios usan saldos al cierre, no promedios.
 - La deuda no incluye arrendamientos operativos.
 - Si la empresa no publica sus intereses (Apple no los separa), se usa la tasa
@@ -376,6 +397,7 @@ SEC ──► edgar ──────────┘   (modelos)    (sumas)    
 | `series.py` | Reúne cada partida de todos los informes en una serie de tiempo |
 | `hojas.py`, `hojas_series.py`, `excel.py`, `resumen.py` | Escriben los libros de Excel |
 | `analisis.py`, `hojas_analisis.py` | Localizan las partidas clave y escriben el análisis financiero |
+| `damodaran.py`, `hojas_betas.py` | Betas por industria, industria de cada empresa y su hoja de Excel |
 | `mercado.py`, `precios.py` | Tasa libre de riesgo, prima de riesgo, precio, divisiones y beta |
 | `red.py` | Consultas a sitios distintos de la SEC |
 | `ui/` | La ventana (PySide6) |
@@ -406,9 +428,10 @@ Windows, lo prueba y lo adjunta a esa versión.
 
 Las cifras provienen de los informes que las empresas presentan a la SEC
 (EDGAR). Los precios de las acciones vienen de Yahoo Finance, que no es una
-fuente oficial; la prima de riesgo la calcula y publica Aswath Damodaran. Este
-programa no está afiliado a ninguno de ellos ni a las empresas que menciona. Sus resultados sirven para estudiar y analizar;
-no son una recomendación de inversión. Contrasta las cifras con el informe
+fuente oficial; la prima de riesgo y las betas por industria las calcula y
+publica Aswath Damodaran. Este programa no está afiliado a ninguno de ellos ni
+a las empresas que menciona. Sus resultados sirven para estudiar y analizar; no
+son una recomendación de inversión. Contrasta las cifras con el informe
 original antes de publicarlas o de tomar una decisión.
 
 ## Licencia

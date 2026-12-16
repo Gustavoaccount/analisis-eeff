@@ -5,7 +5,7 @@ from calculadora import Libro
 from conftest import documento, fila
 from openpyxl import load_workbook
 
-from extractor import analisis, hojas_analisis, mercado, precios, red
+from extractor import analisis, damodaran, hojas_analisis, mercado, precios, red
 from extractor.mercado import Dato, Mercado
 
 CIERRES = dt.date(2024, 12, 31), dt.date(2025, 12, 31)
@@ -29,7 +29,17 @@ def dos_anios(monkeypatch):
     datos = {c: Mercado(tasa_libre=Dato(0.04, "Tesoro"), prima=Dato(0.05, "Damodaran"), beta=Dato(1.0),
                         precio=Dato(9.0), divisiones=Dato(1.0)) for c in CIERRES}
     monkeypatch.setattr(mercado, "consultar", lambda *_: (datos, []))
+    monkeypatch.setattr(damodaran, "tabla_para", lambda fecha: tabla(fecha.year, 1.0 if fecha.year == 2024 else 2.0))
+    monkeypatch.setattr(damodaran, "industria", lambda *_: ("Machinery", "Acme Inc. (NYSE:ACME)"))
     return docs
+
+
+def tabla(anio, beta, *sin_dato):
+    """Tabla de betas con dos industrias y el total del mercado."""
+    betas = {"Machinery": beta, "Advertising": 0.5, "Total Market": 0.9}
+    return damodaran.Tabla(anio, dt.date(anio + 1, 1, 5), {
+        n: {"Number of firms": 10.0, "Unlevered beta": b - 0.1, damodaran.CORREGIDA: None if n in sin_dato else b}
+        for n, b in betas.items()})
 
 
 def libro(docs, tmp_path, **opciones):
@@ -72,13 +82,62 @@ def test_vertical_y_horizontal(dos_anios, tmp_path):
 
 def test_wacc_y_eva(dos_anios, tmp_path):
     hoja, _ = libro(dos_anios, tmp_path)
-    # capital propio: 4% + 1 × 5% = 9%; deuda: 1 ÷ 10 = 10%, y 7.9% después de impuestos; pesos 90 y 10
-    wacc = 0.9 * 0.09 + 0.1 * 0.10 * 0.79
     assert hoja.fila("ACME WACC", "Capitalización bursátil") == pytest.approx([90, 90])
-    assert hoja.fila("ACME WACC", "WACC") == pytest.approx([wacc, wacc])
+    # Hamada, con la tabla de cada año: beta sin deuda × [1 + (1 − 21%) × 10 ÷ 90]
+    betas = [1 * (1 + 0.79 / 9), 2 * (1 + 0.79 / 9)]
+    assert hoja.fila("ACME WACC", "Beta de la industria reapalancada") == pytest.approx(betas)
+    assert hoja.fila("ACME WACC", "Beta usada") == pytest.approx(betas)
+    # la deuda cuesta 1 ÷ 10 = 10%, y 7.9% después de impuestos; los pesos son 90% y 10%
+    wacc = [0.9 * (0.04 + b * 0.05) + 0.1 * 0.10 * 0.79 for b in betas]
+    assert hoja.fila("ACME WACC", "WACC") == pytest.approx(wacc)
     nopat, capital = 20 * 0.79, 10 + 35 - 30                                  # deuda + patrimonio − efectivo
     assert hoja.fila("ACME EVA", "ROIC")[0] == pytest.approx(nopat / capital)
-    assert hoja.fila("ACME EVA", "EVA")[0] == pytest.approx(nopat - capital * wacc)
+    assert hoja.fila("ACME EVA", "EVA")[0] == pytest.approx(nopat - capital * wacc[0])
+
+
+def celda(hoja, concepto, anio=0):
+    ws = hoja.wb["ACME WACC"]
+    return next(f[1 + anio] for f in ws.iter_rows(min_row=6) if f[0].value == concepto)
+
+
+def test_se_puede_elegir_la_beta_de_la_empresa_y_otra_industria(dos_anios, tmp_path):
+    hoja, _ = libro(dos_anios, tmp_path)
+    wacc_empresa = 0.9 * (0.04 + 1 * 0.05) + 0.1 * 0.10 * 0.79
+    assert hoja.fila("ACME WACC", "Con la beta de la empresa") == pytest.approx([wacc_empresa] * 2)
+    assert hoja.fila("ACME WACC", "Con la beta de la industria") == hoja.fila("ACME WACC", "WACC")
+    celda(hoja, "¿Qué beta usar? (1 = industria, 0 = empresa)").value = 0
+    celda(hoja, "Industria", 1).value = "Advertising"
+    hoja.cache.clear()
+    assert hoja.fila("ACME WACC", "Beta usada") == pytest.approx([1, 0.5 * (1 + 0.79 / 9)])
+    assert hoja.fila("ACME WACC", "WACC")[0] == pytest.approx(wacc_empresa)
+
+
+def test_hoja_de_betas(dos_anios, tmp_path):
+    hoja, _ = libro(dos_anios, tmp_path)
+    assert hoja.wb.sheetnames[-1] == "Betas Damodaran"
+    ws = hoja.wb["Betas Damodaran"]
+    assert [ws.cell(r, 1).value for r in range(6, 10)] == ["Industry Name", "Advertising", "Machinery", "Total Market"]
+    assert "cierre de 2024" in ws["B5"].value and "05/01/2025" in ws["B5"].value
+    assert "cierre de 2025" in ws["L5"].value
+    listas = hoja.wb["ACME WACC"].data_validations.dataValidation
+    assert "='Betas Damodaran'!$A$7:$A$9" in [v.formula1 for v in listas]
+
+
+@pytest.mark.parametrize("caso", ["sin tablas", "sin lista", "no figura", "sin dato en 2025"])
+def test_sin_beta_de_industria_se_usa_la_de_la_empresa(dos_anios, tmp_path, monkeypatch, caso):
+    def falla(*_):
+        raise RuntimeError("caído")
+    if caso == "sin dato en 2025":
+        monkeypatch.setattr(damodaran, "tabla_para",
+                            lambda f: tabla(f.year, 1.0, *(["Machinery"] if f.year == 2025 else [])))
+    else:
+        monkeypatch.setattr(damodaran, "tabla_para" if caso == "sin tablas" else "industria",
+                            (lambda *_: ("", "")) if caso == "no figura" else falla)
+    hoja, avisos = libro(dos_anios, tmp_path)
+    assert len(avisos) == 1 and "beta de la empresa" in avisos[0]
+    assert hoja.fila("ACME WACC", "Beta usada")[1] == pytest.approx(1)
+    assert hoja.fila("ACME WACC", "WACC")[1] > 0
+    assert ("Betas Damodaran" in hoja.wb.sheetnames) == (caso != "sin tablas")
 
 
 def test_sin_datos_de_mercado_las_formulas_quedan_vacias(dos_anios, tmp_path, monkeypatch):
@@ -92,6 +151,7 @@ def test_sin_datos_de_mercado_las_formulas_quedan_vacias(dos_anios, tmp_path, mo
 def test_se_puede_generar_sin_internet(dos_anios, tmp_path):
     hoja, _ = libro(dos_anios, tmp_path, con_mercado=False)
     assert "ACME WACC" not in hoja.wb.sheetnames and "ACME Ratios" in hoja.wb.sheetnames
+    assert "Betas Damodaran" not in hoja.wb.sheetnames
 
 
 def test_una_entidad_financiera_no_lleva_wacc(dos_anios, tmp_path):

@@ -1,13 +1,13 @@
 """Calcula las fórmulas de los libros que genera el programa, para poder probarlas sin Excel.
 
 Entiende solo lo que usan esas fórmulas: operaciones, comparaciones, referencias a celdas y las
-funciones IF, IFERROR, COUNT, SUM, ABS, MAX y MIN.
+funciones IF, IFERROR, COUNT, SUM, ABS, MAX, MIN, INDEX y MATCH (exacto, en una columna).
 """
 import operator
 import re
 
-_TOKEN = re.compile(r"""\s*(?:(?P<texto>"[^"]*")|(?P<celda>(?:'[^']+'!)?[A-Z]{1,3}\d+)|(?P<numero>\d+(?:\.\d+)?)"""
-                    r"""|(?P<funcion>[A-Z]+)(?=\()|(?P<signo><=|>=|<>|[-+*/^(),<>=]))""")
+_TOKEN = re.compile(r"""\s*(?:(?P<texto>"[^"]*")|(?P<celda>(?:'[^']+'!)?\$?[A-Z]{1,3}\$?\d+)"""
+                    r"""|(?P<numero>\d+(?:\.\d+)?)|(?P<funcion>[A-Z]+)(?=\()|(?P<signo><=|>=|<>|[-+*/^(),<>=:]))""")
 _OPERACIONES = {"+": operator.add, "-": operator.sub, "*": operator.mul, "/": operator.truediv, "^": operator.pow,
                 "=": operator.eq, "<": operator.lt, ">": operator.gt, "<=": operator.le, ">=": operator.ge}
 _PRECEDENCIA = (("=", "<", ">", "<=", ">="), ("+", "-"), ("*", "/"), ("^",))
@@ -91,8 +91,14 @@ class _Formula:
         if clase == "texto":
             return lambda: texto[1:-1]
         if clase == "celda":
-            hoja, _, celda = texto.rpartition("!")
-            return lambda: self.libro.valor(hoja.strip("'") or self.hoja, celda)
+            hoja, _, celda = texto.replace("$", "").rpartition("!")
+            hoja = hoja.strip("'") or self.hoja
+            if self._ver()[1] == ":":
+                self._tomar()
+                fin = self._tomar()[1].replace("$", "")
+                return lambda: [self.libro.valor(hoja, c.coordinate) for f in self.libro.wb[hoja][f"{celda}:{fin}"]
+                                for c in f]
+            return lambda: self.libro.valor(hoja, celda)
         assert clase == "funcion", f"símbolo inesperado: {texto}"
         argumentos = []
         self._tomar("(")
@@ -110,7 +116,11 @@ class _Formula:
         if nombre == "IFERROR":
             try:
                 return argumentos[0]()
-            except (ZeroDivisionError, TypeError):
+            except (ZeroDivisionError, TypeError, ValueError):
                 return argumentos[1]()
+        if nombre == "MATCH":
+            return argumentos[1]().index(argumentos[0]()) + 1
+        if nombre == "INDEX":
+            return argumentos[0]()[argumentos[1]() - 1]
         numeros = [v for v in (a() for a in argumentos) if isinstance(v, (int, float))]
         return {"COUNT": len, "SUM": sum, "ABS": lambda n: abs(n[0]), "MAX": max, "MIN": min}[nombre](numeros)

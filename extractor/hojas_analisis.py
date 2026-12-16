@@ -9,8 +9,11 @@ año fiscal por columna, del más antiguo al más reciente:
   DuPont      el ROE descompuesto en 3 y en 5 factores, y qué explica su cambio
   Vertical    cada partida como porcentaje de las ventas o del activo
   Horizontal  variación de cada partida respecto del año anterior
-  WACC        costo de capital, con supuestos editables y su fuente
+  WACC        costo de capital, con supuestos editables y su fuente; la beta es la de la industria,
+              apalancada con la deuda de la empresa, o la de la propia empresa
   EVA         NOPAT, capital invertido, ROIC y valor económico agregado
+
+Al final, la hoja «Betas Damodaran» tiene las betas por industria de los años usados (hojas_betas.py).
 
 Solo son números escritos los de Estados y los supuestos del WACC (en azul);
 todo lo demás son fórmulas, para poder seguir cada resultado hasta el informe
@@ -25,8 +28,9 @@ from openpyxl import Workbook
 from openpyxl.chart import LineChart, Reference
 from openpyxl.styles import Alignment
 from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.datavalidation import DataValidation
 
-from . import edgar, hojas, mercado
+from . import damodaran, edgar, hojas, hojas_betas, mercado
 from .analisis import (
     ACCIONES,
     MAGNITUDES,
@@ -37,6 +41,7 @@ from .analisis import (
     avisos_de_datos,
     preparar,
 )
+from .hojas_betas import HojaBetas
 from .modelos import ESTADOS
 from .series import TIPOS
 
@@ -112,7 +117,7 @@ class _HojaAnual:
             celda.font = hojas.fuente(bold=f.destacada)
             if f.supuesto:
                 celda.fill = hojas.relleno(FONDO_SUPUESTO)
-                if not isinstance(valor, str):
+                if not str(valor).startswith("="):
                     celda.font = hojas.fuente(color=AZUL_SUPUESTO)
             if f.comentarios and f.comentarios[anio]:
                 celda.comment = hojas.comentario(f.comentarios[anio], 300, 70)
@@ -381,7 +386,15 @@ def _hoja_horizontal(wb, e: Empresa, estados: _HojaAnual, filas: dict):
 
 # --------------------------------------------------------------------------- WACC
 
-def _hoja_wacc(wb, e: Empresa, datos: _Datos, mercados: list) -> tuple:
+@dataclass
+class _Industria:
+    """Industria de una empresa y la tabla de betas que le toca a cada año fiscal."""
+    nombre: str = ""
+    origen: str = ""                       # cómo figura la empresa en la lista de Damodaran
+    tablas: tuple = ()                     # una damodaran.Tabla o None por año
+
+
+def _hoja_wacc(wb, e: Empresa, datos: _Datos, mercados: list, industria: _Industria, betas: HojaBetas | None) -> tuple:
     """Devuelve (hoja, fila de la tasa de impuesto, fila del WACC)."""
     h = _HojaAnual(wb, e, "WACC", [
         "Costo promedio ponderado del capital a la fecha de cierre de cada año. En azul, los supuestos: cámbialos y "
@@ -400,35 +413,19 @@ def _hoja_wacc(wb, e: Empresa, datos: _Datos, mercados: list) -> tuple:
         return h.escribir(_Fila(nombre, [datos.f(expresion, n, **{k: h.ref(f, n, False) for k, f in filas.items()})
                                          for n in anios], formato, nota, destacada))
 
-    h.seccion("Costo del capital propio (CAPM)")
-    libre = supuesto("Tasa libre de riesgo", "tasa_libre", TASA, mercado.FUENTE_TESORO)
-    beta = supuesto("Beta observada", "beta", "0.00", "Cinco años de rendimientos mensuales frente al S&P 500")
-    peso = h.escribir(_Fila("¿Ajustar la beta? (1 = sí, 0 = no)", [1] * len(e.anios), "0",
-                            "La beta ajustada (Blume) recoge que toda beta tiende a acercarse a 1", supuesto=True))
-    usada = calculo("Beta usada", f"IF({{peso}}=1,{AJUSTE_BLUME}*{{beta}}+(1-{AJUSTE_BLUME}),{{beta}})", "0.00",
-                    f"{AJUSTE_BLUME} × Beta observada + {1 - float(AJUSTE_BLUME):.2f}, si se ajusta",
-                    beta=beta, peso=peso)
-    prima = supuesto("Prima de riesgo del mercado", "prima", TASA, mercado.FUENTE_PRIMA)
-    propio = calculo("Costo del capital propio", "{libre_}+{usada}*{prima}", TASA,
-                     "Tasa libre de riesgo + Beta × Prima de riesgo", True, libre_=libre, usada=usada, prima=prima)
+    def validar(fila, validacion):
+        h.ws.add_data_validation(validacion)
+        validacion.add(f"{h.ref(fila, 0, False)}:{h.ref(fila, len(e.anios) - 1, False)}")
 
-    h.seccion("Costo de la deuda")
-    implicita = h.escribir(_Fila("Tasa implícita de la deuda", [datos.f("{intereses}/{deuda}", n) for n in anios], TASA,
-                                 "Gastos por intereses ÷ Deuda financiera. Refleja deuda antigua, que puede ser más "
-                                 "barata que endeudarse hoy"))
-    antes = h.escribir(_Fila("Costo de la deuda antes de impuestos",
-                             [f'=IF(COUNT({h.ref(libre, n, False)})=0,"",MAX({h.ref(implicita, n, False)},'
-                              f'{h.ref(libre, n, False)}))' for n in anios], TASA,
-                             "La mayor entre la tasa implícita y la libre de riesgo: ninguna empresa se endeuda "
-                             "más barato que el Tesoro"))
+    h.seccion("Supuestos generales")
+    libre = supuesto("Tasa libre de riesgo", "tasa_libre", TASA, mercado.FUENTE_TESORO)
+    prima = supuesto("Prima de riesgo del mercado", "prima", TASA, mercado.FUENTE_PRIMA)
     impuesto = h.escribir(_Fila("Tasa de impuesto", [TASA_LEGAL if i.fin.year >= 2018 else TASA_LEGAL_PREVIA
                                                       for i in e.anios], PORCENTAJE,
                                 "Tasa legal federal de EE. UU.: 21% desde 2018 y 35% antes", supuesto=True))
     h.escribir(_Fila("Tasa efectiva (referencia)", [datos.f("{impuesto}/{antes_impuestos}", n) for n in anios],
                      PORCENTAJE, "Impuesto a la renta ÷ Utilidad antes de impuestos. No se usa en el cálculo: los "
                                  "resultados extraordinarios la distorsionan"))
-    despues = calculo("Costo de la deuda después de impuestos", "{antes_}*(1-{tasa})", TASA,
-                      "Los intereses reducen el impuesto", True, antes_=antes, tasa=impuesto)
 
     h.seccion("Estructura de capital a valor de mercado (USD millones)")
     precio = supuesto("Precio de la acción al cierre (USD)", "precio", hojas.FMT_USD2,
@@ -444,10 +441,72 @@ def _hoja_wacc(wb, e: Empresa, datos: _Datos, mercados: list) -> tuple:
                        "Capitalización ÷ (Capitalización + Deuda)", cap=capitalizacion, deu=deuda)
     w_deuda = calculo("Peso de la deuda", "{deu}/({cap}+{deu})", PORCENTAJE,
                       "Deuda ÷ (Capitalización + Deuda)", cap=capitalizacion, deu=deuda)
+
+    h.seccion("Beta de la industria, apalancada con la deuda de la empresa (Hamada)")
+    grupo = h.escribir(_Fila("Industria", [industria.nombre or None] * len(e.anios), "@",
+                             f"Se elige de la lista. Damodaran clasifica así a {industria.origen}" if industria.origen
+                             else "Elígela de la lista desplegable", supuesto=True))
+    h.ws.row_dimensions[grupo].height = 40
+    for n in anios:
+        h.ws[h.ref(grupo, n, False)].alignment = Alignment(horizontal="right", vertical="center", wrap_text=True)
+    sin_deuda = h.escribir(_Fila(
+        "Beta desapalancada de la industria",
+        [betas.formula(t.anio, h.ref(grupo, n, False)) if t else None for n, t in enumerate(industria.tablas)], "0.00",
+        f"Hoja {hojas_betas.NOMBRE}: beta sin deuda y corregida por efectivo. Es un promedio de la industria: no "
+        "recoge negocios distintos dentro de la empresa",
+        comentarios=tuple(f"Damodaran (NYU Stern), datos al cierre de {t.anio}" if t else "Tabla no disponible"
+                          for t in industria.tablas)))
+    razon = calculo("D/E de la empresa", "{deu}/{cap}", PORCENTAJE, "Deuda financiera ÷ Capitalización bursátil",
+                    deu=deuda, cap=capitalizacion)
+    de_industria = calculo("Beta de la industria reapalancada", "{u}*(1+(1-{t})*{de})", "0.00",
+                           "Hamada: Beta desapalancada × [1 + (1 − Tasa de impuesto) × D/E]", u=sin_deuda, t=impuesto,
+                           de=razon)
+
+    h.seccion("Beta propia, según el precio de su acción")
+    observada = supuesto("Beta observada", "beta", "0.00", "Cinco años de rendimientos mensuales frente al S&P 500")
+    peso = h.escribir(_Fila("¿Ajustar la beta? (1 = sí, 0 = no)", [1] * len(e.anios), "0",
+                            "La beta ajustada (Blume) recoge que toda beta tiende a acercarse a 1. Solo afecta a la "
+                            "beta de la empresa", supuesto=True))
+    de_empresa = calculo("Beta de la empresa", f"IF({{peso}}=1,{AJUSTE_BLUME}*{{beta}}+(1-{AJUSTE_BLUME}),{{beta}})",
+                         "0.00", f"{AJUSTE_BLUME} × Beta observada + {1 - float(AJUSTE_BLUME):.2f}, si se ajusta",
+                         beta=observada, peso=peso)
+
+    h.seccion("Costo del capital propio (CAPM)")
+    elegida = h.escribir(_Fila("¿Qué beta usar? (1 = industria, 0 = empresa)",
+                               [int(bool(t and t.beta(industria.nombre))) for t in industria.tablas], "0",
+                               "Al cambiarlo se recalculan el WACC y el EVA de ese año", supuesto=True))
+    usada = h.escribir(_Fila("Beta usada", [_formula(
+        f"IF({h.ref(elegida, n, False)}=1,{h.ref(de_industria, n, False)},{h.ref(de_empresa, n, False)})",
+        [h.ref(elegida, n, False)]) for n in anios], "0.00", "La que indica la fila anterior"))
+    propio = calculo("Costo del capital propio", "{libre_}+{usada}*{prima}", TASA,
+                     "Tasa libre de riesgo + Beta × Prima de riesgo", True, libre_=libre, usada=usada, prima=prima)
+
+    h.seccion("Costo de la deuda")
+    implicita = h.escribir(_Fila("Tasa implícita de la deuda", [datos.f("{intereses}/{deuda}", n) for n in anios], TASA,
+                                 "Gastos por intereses ÷ Deuda financiera. Refleja deuda antigua, que puede ser más "
+                                 "barata que endeudarse hoy"))
+    antes = h.escribir(_Fila("Costo de la deuda antes de impuestos",
+                             [f'=IF(COUNT({h.ref(libre, n, False)})=0,"",MAX({h.ref(implicita, n, False)},'
+                              f'{h.ref(libre, n, False)}))' for n in anios], TASA,
+                             "La mayor entre la tasa implícita y la libre de riesgo: ninguna empresa se endeuda "
+                             "más barato que el Tesoro"))
+    despues = calculo("Costo de la deuda después de impuestos", "{antes_}*(1-{tasa})", TASA,
+                      "Los intereses reducen el impuesto", True, antes_=antes, tasa=impuesto)
+
+    h.seccion("Costo promedio ponderado del capital")
     wacc = calculo("WACC", "{w1}*{k1}+{w2}*{k2}", TASA,
                    "Peso del capital propio × su costo + Peso de la deuda × su costo después de impuestos", True,
                    w1=w_propio, k1=propio, w2=w_deuda, k2=despues)
+    for nombre, beta in (("Con la beta de la industria", de_industria), ("Con la beta de la empresa", de_empresa)):
+        calculo(nombre, "{w1}*({libre_}+{beta}*{prima})+{w2}*{k2}", TASA,
+                "Para comparar: no depende de la beta elegida",
+                w1=w_propio, libre_=libre, beta=beta, prima=prima, w2=w_deuda, k2=despues)
     h.terminar()
+    if betas:
+        validar(grupo, betas.lista_desplegable())
+    for fila in (peso, elegida):
+        validar(fila, DataValidation(type="whole", operator="between", formula1="0", formula2="1",
+                                     errorTitle="Opción", error="Escribe 1 o 0."))
     return h, impuesto, wacc
 
 
@@ -533,7 +592,43 @@ def _mercados(e: Empresa, correo: str, avisos: list) -> list:
     return [datos[inf.fin] for inf in e.anios]
 
 
-def _escribir_empresa(wb, e: Empresa, con_mercado: bool, correo: str, avisos: list):
+def _industrias(empresas: list, avisos: list) -> dict:
+    """{clave de la empresa: _Industria}.  Lo que no se pueda obtener queda vacío y se avisa."""
+    resultado, tablas, fallos = {}, {}, {}
+    for fin in sorted({inf.fin for e in empresas for inf in e.anios}):
+        try:
+            tablas[fin] = damodaran.tabla_para(fin)
+        except Exception as error:  # noqa: BLE001  (esos años usan la beta de la empresa)
+            fallos.setdefault(str(error), []).append(f"{fin:%d/%m/%Y}")
+    for error, cierres in fallos.items():
+        avisos.append(f"No se pudo obtener la tabla de betas por industria para los cierres de {', '.join(cierres)} "
+                      f"({error}). Esos años usan la beta de la empresa.")
+    sin_lista = ""
+    for e in empresas:
+        i = _Industria(tablas=tuple(tablas.get(inf.fin) for inf in e.anios))
+        resultado[e.clave] = i
+        if not tablas or sin_lista:
+            continue
+        try:
+            i.nombre, i.origen = damodaran.industria(e.documentos[e.anios[-1].doc].ticker, e.serie.empresa)
+        except Exception as error:  # noqa: BLE001
+            sin_lista = str(error)
+            avisos.append(f"No se pudo obtener la industria de cada empresa ({error}). Elígela en la hoja WACC y pon 1 "
+                          "en «¿Qué beta usar?»; mientras tanto se usa la beta de la empresa.")
+            continue
+        if not i.nombre:
+            avisos.append(f"{e.clave} no figura en la lista de empresas de Damodaran. Elige su industria en la hoja "
+                          "WACC y pon 1 en «¿Qué beta usar?»; mientras tanto se usa la beta de la empresa.")
+            continue
+        faltan = [str(inf.anio) for inf, t in zip(e.anios, i.tablas, strict=True) if t and not t.beta(i.nombre)]
+        if faltan:
+            avisos.append(f"{e.clave}: la tabla de Damodaran no tiene la industria «{i.nombre}» para "
+                          f"{', '.join(faltan)}. Esos años usan la beta de la empresa.")
+    return resultado
+
+
+def _escribir_empresa(wb, e: Empresa, industria: _Industria | None, betas: HojaBetas | None, correo: str, avisos: list):
+    """`industria` es None si no se calcula el WACC."""
     estados, filas = _hoja_estados(wb, e)
     datos = _Datos(wb, e, estados, filas)
     avisos += avisos_de_datos(e)
@@ -544,8 +639,8 @@ def _escribir_empresa(wb, e: Empresa, con_mercado: bool, correo: str, avisos: li
     if e.es_financiera:
         avisos.append(f"{e.clave} es una entidad financiera: no se calculan WACC, ROIC ni EVA, porque en un banco o "
                       "una aseguradora la deuda es parte del negocio. Algunos ratios también quedan vacíos.")
-    elif con_mercado:
-        hoja, impuesto, wacc = _hoja_wacc(wb, e, datos, _mercados(e, correo, avisos))
+    elif industria:
+        hoja, impuesto, wacc = _hoja_wacc(wb, e, datos, _mercados(e, correo, avisos), industria, betas)
         _hoja_eva(wb, e, datos, hoja, impuesto, wacc)
     if len(e.anios) == 1:
         avisos.append(f"{e.clave} solo tiene un informe anual: el análisis horizontal y los cambios quedan vacíos.")
@@ -555,7 +650,7 @@ def exportar(docs: list, ruta: str, con_mercado: bool = True, correo: str = ""):
     """Escribe el libro de análisis financiero.  Devuelve (ruta, avisos).
 
     Solo usa los informes anuales (10-K).  Con `con_mercado=False` no consulta internet y omite
-    las hojas WACC y EVA.
+    las hojas WACC, EVA y Betas Damodaran.
     """
     empresas = preparar(docs)
     if not empresas:
@@ -564,8 +659,13 @@ def exportar(docs: list, ruta: str, con_mercado: bool = True, correo: str = ""):
         ruta += ".xlsx"
     wb, avisos = Workbook(), []
     del wb[wb.sheetnames[0]]
+    industrias = _industrias([e for e in empresas if not e.es_financiera], avisos) if con_mercado else {}
+    tablas = {t.anio: t for i in industrias.values() for t in i.tablas if t}
+    betas = HojaBetas(wb, tablas) if tablas else None
     for e in empresas:
-        _escribir_empresa(wb, e, con_mercado, correo, avisos)
+        _escribir_empresa(wb, e, industrias.get(e.clave), betas, correo, avisos)
+    if betas:                              # se escribe primero, porque las demás la leen, y se deja al final
+        wb.move_sheet(betas.ws, len(wb.sheetnames))
     wb.active = wb.sheetnames.index(hojas.nombre_de_hoja(empresas[0].clave, "Ratios"))
     wb.properties.created = dt.datetime.now()
     hojas.guardar(wb, ruta)

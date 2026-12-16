@@ -26,7 +26,7 @@ URL_PRIMA = "https://pages.stern.nyu.edu/~adamodar/New_Home_Page/datafile/histim
 FUENTE_TESORO = "Departamento del Tesoro de EE. UU., bono a 10 años"
 FUENTE_PRIMA = "Damodaran (NYU Stern), prima de riesgo implícita"
 FUENTE_YAHOO = "Yahoo Finance"
-MARGEN_PRIMA = 31        # un cierre de fin de diciembre usa la prima de ese mismo año
+MARGEN_PRIMA = 31        # un cierre de fin de diciembre usa los datos de ese mismo año
 _cache: dict = {}
 
 
@@ -78,11 +78,17 @@ def _leer_primas(pagina: str) -> dict:
             if len(f) > k and re.fullmatch(r"(19|20)\d\d", f[0]) and re.fullmatch(r"[\d.]+%", f[k])}
 
 
+def ultimo_anio_cerrado(fecha: dt.date) -> int:
+    """Último año terminado a esa fecha, con un margen para los cierres de fines de diciembre."""
+    limite = fecha + dt.timedelta(days=MARGEN_PRIMA)
+    return limite.year if limite >= dt.date(limite.year, 12, 31) else limite.year - 1
+
+
 def prima_de_riesgo(fecha: dt.date) -> Dato:
     """Prima implícita al cierre del último año terminado a esa fecha (nunca una posterior)."""
     if "primas" not in _cache:
         _cache["primas"] = _leer_primas(red.obtener(URL_PRIMA).decode("utf-8", errors="replace"))
-    anios = [a for a in _cache["primas"] if dt.date(a, 12, 31) <= fecha + dt.timedelta(days=MARGEN_PRIMA)]
+    anios = [a for a in _cache["primas"] if a <= ultimo_anio_cerrado(fecha)]
     if not anios:
         raise LookupError(f"sin datos para {fecha:%d/%m/%Y}")
     return Dato(_cache["primas"][max(anios)], f"{FUENTE_PRIMA}, cierre de {max(anios)}")
