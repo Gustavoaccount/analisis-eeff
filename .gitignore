@@ -1,0 +1,21 @@
+# entornos y resultados de empaquetar
+.venv/
+.venv-win/
+build/
+dist/
+*.zip
+
+# archivos que generan Python y las herramientas
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# del sistema
+.DS_Store
+Thumbs.db
+
+# informes y resultados del usuario: no forman parte del código
+*.pdf
+*.xlsx
+*.htm

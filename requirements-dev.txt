@@ -1,0 +1,7 @@
+-r requirements.txt
+# para empaquetar la aplicación
+pyinstaller>=6.6
+pillow>=10
+# para las pruebas y el análisis del código
+pytest>=8
+ruff>=0.6

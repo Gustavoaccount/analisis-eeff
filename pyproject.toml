@@ -1,0 +1,27 @@
+[project]
+name = "analisis-eeff"
+description = "Extrae, verifica y exporta a Excel los estados financieros de informes 10-K y 10-Q"
+readme = "README.md"
+license = "AGPL-3.0-only"
+requires-python = ">=3.10"
+dynamic = ["version", "dependencies"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "UP", "C4", "SIM", "PIE", "BLE", "RUF"]
+ignore = [
+    "RUF001", "RUF002", "RUF003",   # caracteres tipográficos: los textos están en español y los informes los usan
+    "SIM105", "SIM108",             # cuestión de estilo
+]
+
+[tool.ruff.lint.per-file-ignores]
+# tablas de reglas: una por línea se leen mejor que partidas
+"extractor/estandar.py" = ["E501"]
+"extractor/glosario.py" = ["E501"]
+"pruebas/test_sec.py" = ["E501"]        # páginas HTML de ejemplo
+
+[tool.pytest.ini_options]
+testpaths = ["pruebas"]
