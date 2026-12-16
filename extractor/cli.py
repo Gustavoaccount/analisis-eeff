@@ -11,7 +11,7 @@ exporta a Excel.  Ejemplos:
 import argparse
 import sys
 
-from . import config, edgar, excel, resumen
+from . import config, edgar, excel, hojas_analisis, resumen
 from .pdf_extraccion import extraer_documento
 from .sec import verificar_con_sec
 from .verificacion import verificar_documento
@@ -42,10 +42,12 @@ def _argumentos() -> argparse.Namespace:
     p.add_argument("--excel", metavar="SALIDA.xlsx", help="exporta los estados a Excel")
     p.add_argument("--maestro", action="store_true", help="con --excel: agrega a un libro existente")
     p.add_argument("--resumen", metavar="SALIDA.xlsx", help="genera el reporte resumen")
+    p.add_argument("--analisis", metavar="SALIDA.xlsx", help="genera el análisis financiero de los 10-K")
     p.add_argument("--partidas", type=_lista_de_partidas, default=PARTIDAS_HABITUALES, metavar="A; B",
                    help="con --resumen: partidas en español o en inglés, separadas por punto y coma")
     p.add_argument("--trimestre", action="store_true", help="con --resumen: el trimestre en lugar del acumulado")
-    p.add_argument("--sin-precios", action="store_true", help="con --resumen: no consulta el precio de la acción")
+    p.add_argument("--sin-precios", action="store_true",
+                   help="no consulta datos de mercado en internet (en --analisis, omite WACC y EVA)")
     args = p.parse_args()
     if not args.pdf and not args.empresa:
         p.error("indica al menos un PDF o --empresa")
@@ -123,6 +125,9 @@ def main():
     utiles = [d for d in docs if d.estados]
     if args.excel:
         print("Excel:", excel.exportar(utiles, args.excel, maestro=args.maestro))
+    if args.analisis:
+        ruta, avisos = hojas_analisis.exportar(utiles, args.analisis, not args.sin_precios, correo)
+        print("Análisis financiero:", ruta, "| avisos:", avisos)
     if args.resumen:
         _exportar_resumen(args, utiles, correo)
 

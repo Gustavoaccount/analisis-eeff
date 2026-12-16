@@ -33,6 +33,9 @@ def test_caracteres_de_control():
 def test_nombres_distintos_llegan_a_la_misma_cuenta():
     assert estandarizar("ER", "", "Total net sales") == estandarizar("ER", "", "Total revenues") == "Ingresos totales"
     assert estandarizar("ER", "", "Provision for (benefit from) taxes") == "Impuesto a la renta"
+    assert estandarizar("ESF", "", "Long-term debt due within one year") == "Deuda a corto plazo (porción corriente)"
+    assert estandarizar("ER", "Weighted average shares", "Effect of dilutive securities", "acciones") == ""
+    assert estandarizar("EFE", "", "Cash from continuing operations, beginning of year") == ""
     assert estandarizar("ER", "", "Something unusual") == ""
 
 

@@ -22,9 +22,10 @@ GRIS_BORDE = "B7B7B7"
 GRIS_TEXTO = "595959"
 FUENTE = "Arial"
 
-# ---- formatos de contabilidad (el símbolo $ queda fijo, sin depender del idioma de Excel)
-FMT_USD = '_([$$-409]* #,##0_);_([$$-409]* \\(#,##0\\);_([$$-409]* "-"??_);_(@_)'
-FMT_USD2 = '_([$$-409]* #,##0.00_);_([$$-409]* \\(#,##0.00\\);_([$$-409]* "-"??_);_(@_)'
+# ---- formatos de contabilidad.  El «$» va entre comillas, como texto: así no depende del idioma del
+# equipo (con un formato de moneda, la vista previa de Mac muestra el símbolo del país del usuario)
+FMT_USD = '_("$"* #,##0_);_("$"* \\(#,##0\\);_("$"* "-"??_);_(@_)'
+FMT_USD2 = '_("$"* #,##0.00_);_("$"* \\(#,##0.00\\);_("$"* "-"??_);_(@_)'
 FMT_NUM = '_(* #,##0_);_(* \\(#,##0\\);_(* "-"??_);_(@_)'
 FMT_NUM2 = '_(* #,##0.00_);_(* \\(#,##0.00\\);_(* "-"??_);_(@_)'
 FMT_FECHA = "DD/MM/YYYY"

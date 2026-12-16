@@ -1,0 +1,185 @@
+import datetime as dt
+
+import pytest
+from calculadora import Libro
+from conftest import documento, fila
+from openpyxl import load_workbook
+
+from extractor import analisis, hojas_analisis, mercado, precios, red
+from extractor.mercado import Dato, Mercado
+
+CIERRES = dt.date(2024, 12, 31), dt.date(2025, 12, 31)
+
+
+@pytest.fixture
+def dos_anios(monkeypatch):
+    """Un año con ventas de 100 y otro de 200, con deuda de 10 y datos de mercado fijos."""
+    docs = []
+    for cierre, ventas in zip(CIERRES, (100.0, 200.0), strict=True):
+        d = documento(fin=cierre, ventas=ventas, anio_fiscal=cierre.year, periodo_fiscal="FY", presentado=cierre)
+        esf, er = d.estado("ESF"), d.estado("ER")
+        esf.buscar("Cuentas por pagar comerciales").valores = [5.0]
+        esf.filas.insert(4, fila("Long-term debt", 10.0, estandar="Deuda a largo plazo"))
+        esf.filas.append(fila("Total equity", 35.0, estandar="Total patrimonio"))
+        esf.filas.insert(2, fila("Total current assets", 40.0, estandar="Total activo corriente"))
+        esf.filas.insert(6, fila("Total current liabilities", 20.0, estandar="Total pasivo corriente"))
+        er.filas.append(fila("Interest expense", -1.0, estandar="Gastos por intereses"))
+        er.filas.append(fila("Diluted", 10e6, estandar="Acciones promedio ponderadas diluidas", unidad="acciones"))
+        docs.append(d)
+    datos = {c: Mercado(tasa_libre=Dato(0.04, "Tesoro"), prima=Dato(0.05, "Damodaran"), beta=Dato(1.0),
+                        precio=Dato(9.0), divisiones=Dato(1.0)) for c in CIERRES}
+    monkeypatch.setattr(mercado, "consultar", lambda *_: (datos, []))
+    return docs
+
+
+def libro(docs, tmp_path, **opciones):
+    ruta, avisos = hojas_analisis.exportar(docs, str(tmp_path / "a.xlsx"), **opciones)
+    return Libro(load_workbook(ruta)), avisos
+
+
+def test_ratios(dos_anios, tmp_path):
+    hoja, avisos = libro(dos_anios, tmp_path)
+    assert avisos == []
+
+    def ratio(nombre):
+        return hoja.fila("ACME Ratios", nombre)
+    assert ratio("Liquidez corriente") == [2, 2]
+    assert ratio("Prueba ácida") == [1, 1]                                    # (40 − 20) ÷ 20
+    assert ratio("Margen operativo") == pytest.approx([0.2, 0.2])
+    assert ratio("ROE") == pytest.approx([15 / 35, 30 / 35])
+    assert ratio("Cobertura de intereses") == pytest.approx([20, 40])         # el gasto venía en negativo
+    assert ratio("Días de inventario") == pytest.approx([20 / 60 * 365, 20 / 120 * 365])
+    assert ratio("Días de cobro") == ["", ""]                                 # no presenta cuentas por cobrar
+
+
+def test_dupont_reproduce_el_roe_y_explica_su_cambio(dos_anios, tmp_path):
+    hoja, _ = libro(dos_anios, tmp_path)
+    roe = hoja.fila("ACME DuPont", "Comprobación: Utilidad neta ÷ Patrimonio")
+    for repeticion in (0, 1):                                                 # tres y cinco factores
+        assert hoja.fila("ACME DuPont", "ROE = producto de los factores", repeticion) == pytest.approx(roe)
+    efectos = [hoja.fila("ACME DuPont", n)[1] for n in
+               ("Por el margen neto", "Por la rotación del activo", "Por el apalancamiento")]
+    assert sum(efectos) == pytest.approx(roe[1] - roe[0])
+    assert efectos == pytest.approx([0, roe[1] - roe[0], 0])                  # solo cambió la rotación
+
+
+def test_vertical_y_horizontal(dos_anios, tmp_path):
+    hoja, _ = libro(dos_anios, tmp_path)
+    assert hoja.fila("ACME Vertical", "Cost of sales") == pytest.approx([0.6, 0.6])
+    assert hoja.fila("ACME Vertical", "Inventories") == pytest.approx([0.4, 0.4])
+    assert hoja.fila("ACME Horizontal", "Net sales") == [None, pytest.approx(1.0)]
+
+
+def test_wacc_y_eva(dos_anios, tmp_path):
+    hoja, _ = libro(dos_anios, tmp_path)
+    # capital propio: 4% + 1 × 5% = 9%; deuda: 1 ÷ 10 = 10%, y 7.9% después de impuestos; pesos 90 y 10
+    wacc = 0.9 * 0.09 + 0.1 * 0.10 * 0.79
+    assert hoja.fila("ACME WACC", "Capitalización bursátil") == pytest.approx([90, 90])
+    assert hoja.fila("ACME WACC", "WACC") == pytest.approx([wacc, wacc])
+    nopat, capital = 20 * 0.79, 10 + 35 - 30                                  # deuda + patrimonio − efectivo
+    assert hoja.fila("ACME EVA", "ROIC")[0] == pytest.approx(nopat / capital)
+    assert hoja.fila("ACME EVA", "EVA")[0] == pytest.approx(nopat - capital * wacc)
+
+
+def test_sin_datos_de_mercado_las_formulas_quedan_vacias(dos_anios, tmp_path, monkeypatch):
+    monkeypatch.setattr(mercado, "consultar", lambda *_: ({c: Mercado() for c in CIERRES}, ["sin conexión"]))
+    hoja, avisos = libro(dos_anios, tmp_path)
+    assert avisos == ["sin conexión"]
+    assert hoja.fila("ACME WACC", "WACC") == ["", ""] == hoja.fila("ACME EVA", "EVA")
+    assert hoja.fila("ACME EVA", "ROIC")[0] > 0                               # no depende del mercado
+
+
+def test_se_puede_generar_sin_internet(dos_anios, tmp_path):
+    hoja, _ = libro(dos_anios, tmp_path, con_mercado=False)
+    assert "ACME WACC" not in hoja.wb.sheetnames and "ACME Ratios" in hoja.wb.sheetnames
+
+
+def test_una_entidad_financiera_no_lleva_wacc(dos_anios, tmp_path):
+    for d in dos_anios:
+        esf = d.estado("ESF")
+        esf.filas = [f for f in esf.filas if f.estandar != "Total activo corriente"]
+        esf.filas[0].etiqueta_xbrl = ["Deposits"]
+    hoja, avisos = libro(dos_anios, tmp_path)
+    assert "ACME WACC" not in hoja.wb.sheetnames
+    assert "entidad financiera" in avisos[0]
+
+
+def test_hace_falta_un_informe_anual(tmp_path):
+    with pytest.raises(ValueError, match="10-K"):
+        hojas_analisis.exportar([documento(formulario="10-Q")], str(tmp_path / "a.xlsx"))
+
+
+def test_avisa_si_las_acciones_no_cuadran_con_la_utilidad_por_accion(dos_anios):
+    er = dos_anios[0].estado("ER")
+    er.filas.append(fila("Diluted", 1.5, estandar="Utilidad por acción diluida", unidad="por_accion"))
+    assert analisis.avisos_de_datos(analisis.preparar(dos_anios)[0]) == []    # 15 ÷ 10 = 1.5
+    er.filas[-2].valores = [2e6]
+    assert "da 7.50" in analisis.avisos_de_datos(analisis.preparar(dos_anios)[0])[0]
+
+
+def test_la_deuda_que_solo_aparece_por_divisiones_se_suma(dos_anios):
+    esf = dos_anios[0].estado("ESF")
+    esf.filas = [f for f in esf.filas if f.estandar != "Deuda a largo plazo"]
+    for valor in (6.0, 4.0):
+        f = fila("Long-term debt due after one year", valor, desglose=True)
+        f.etiqueta_xbrl = ["LongTermDebtNoncurrent"]
+        esf.filas.append(f)
+    e = analisis.preparar(dos_anios[:1])[0]
+    assert [e.valor(k, 0) for k in e.hallazgos["deuda_larga"][0].partidas] == [10]
+
+
+# ---- datos de mercado
+
+def test_la_tasa_es_la_ultima_publicada(monkeypatch):
+    csv = b'Date,"1 Mo","10 Yr"\n12/31/2025,4.0,4.18\n12/26/2025,4.0,4.14\n'
+    monkeypatch.setattr(red, "obtener", lambda _: csv)
+    monkeypatch.setattr(mercado, "_cache", {})
+    dato = mercado.tasa_libre_de_riesgo(dt.date(2025, 12, 28))
+    assert dato.valor == 0.0414 and dato.fuente.endswith("26/12/2025")
+
+
+def test_la_prima_nunca_es_posterior_al_cierre(monkeypatch):
+    pagina = b"<table><tr><td>Year</td><td>Implied ERP (FCFE)</td></tr><tr><td>2024</td><td>4.33%</td></tr>" \
+             b"<tr><td>2025</td><td>4.23%</td></tr></table>"
+    monkeypatch.setattr(red, "obtener", lambda _: pagina)
+    monkeypatch.setattr(mercado, "_cache", {})
+    assert mercado.prima_de_riesgo(dt.date(2025, 9, 27)).valor == 0.0433
+    assert mercado.prima_de_riesgo(dt.date(2025, 12, 27)).valor == 0.0423
+
+
+def test_un_fallo_de_una_fuente_no_impide_las_demas(monkeypatch):
+    def falla(*_):
+        raise RuntimeError("caído")
+    monkeypatch.setattr(mercado, "tasa_libre_de_riesgo", falla)
+    monkeypatch.setattr(mercado, "prima_de_riesgo", lambda _: Dato(0.05))
+    monkeypatch.setattr(precios, "precios_para", lambda _, fechas: {f: (9.0, f) for f in fechas})
+    monkeypatch.setattr(precios, "divisiones", lambda *_: [(dt.date(2026, 6, 1), 2.0)])
+    monkeypatch.setattr(precios, "betas", lambda _, fechas: dict.fromkeys(fechas, (1.2, 60)))
+    datos, avisos = mercado.consultar("X", {CIERRES[1]: dt.date(2026, 2, 1)})
+    m = datos[CIERRES[1]]
+    assert (m.tasa_libre.valor, m.prima.valor, m.divisiones.valor, m.beta.valor) == (None, 0.05, 2.0, 1.2)
+    assert len(avisos) == 1 and "caído" in avisos[0]
+
+
+def test_beta(monkeypatch):
+    """Una acción que siempre se mueve el doble que el mercado tiene beta 2, aun con cambio de horario."""
+    def grafico(simbolo, *_):
+        marcas, precios_mes, p = [], [], 100.0
+        for n in range(72):
+            anio, mes = 2020 + n // 12, n % 12 + 1
+            verano = 4 <= mes <= 10
+            marcas.append(dt.datetime(anio, mes, 1, 4 if verano else 5, tzinfo=dt.timezone.utc).timestamp())
+            p *= 1 + (0.02 if n % 3 else -0.03) * (2 if simbolo == "X" else 1)
+            precios_mes.append(p)
+        return {"meta": {"gmtoffset": -18000}, "timestamp": marcas,
+                "indicators": {"adjclose": [{"adjclose": precios_mes}]}}
+    monkeypatch.setattr(precios, "_grafico", grafico)
+    assert precios.betas("X", [dt.date(2025, 12, 31)]) == {dt.date(2025, 12, 31): (2.0, 60)}
+    assert precios.betas("X", [dt.date(2021, 6, 30)])[dt.date(2021, 6, 30)][0] is None      # poca historia
+
+
+def test_factor_de_divisiones():
+    lista = [(dt.date(2021, 7, 20), 4.0), (dt.date(2024, 6, 10), 10.0)]
+    assert precios.factor_de_divisiones(lista, dt.date(2021, 2, 26)) == 40
+    assert precios.factor_de_divisiones(lista, dt.date(2024, 2, 21)) == 10
+    assert precios.factor_de_divisiones(lista, dt.date(2025, 2, 26)) == 1

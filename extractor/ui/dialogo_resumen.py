@@ -12,7 +12,6 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
-    QFileDialog,
     QHBoxLayout,
     QHeaderView,
     QInputDialog,
@@ -33,7 +32,7 @@ from PySide6.QtWidgets import (
 from .. import resumen
 from ..config import ajustes
 from ..modelos import ESTADOS
-from .dialogos import botones, con_extension
+from .dialogos import botones, elegir_excel
 from .estilo import etiqueta, negrita
 
 
@@ -297,9 +296,7 @@ class DialogoResumen(QDialog):
 
     # ---- salida
     def _elegir_ruta(self):
-        ruta, _ = QFileDialog.getSaveFileName(self, "Archivo de Excel", self.txt_ruta.text(), "Libro de Excel (*.xlsx)")
-        if ruta:
-            self.txt_ruta.setText(con_extension(ruta))
+        elegir_excel(self, self.txt_ruta)
 
     def aceptar(self):
         ruta = self.txt_ruta.text().strip()

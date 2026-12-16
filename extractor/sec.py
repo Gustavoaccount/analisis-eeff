@@ -246,7 +246,7 @@ def _comparar_celda(hechos: dict, est: EstadoFinanciero, fila: Fila, c: int, eti
     """Devuelve (resultado, etiqueta XBRL, valor oficial si es distinto)."""
     periodo = est.periodos[c]
     if periodo.fin is None or periodo.meses is None:
-        return "no_disponible", "", None
+        return "no_disponible", etiqueta_previa, None
     mult, tol = fila.multiplicador(est), tolerancia(fila, est)
     importe = fila.valores[c] * mult
     esperadas = ETIQUETAS_XBRL.get(fila.estandar, [])
@@ -260,7 +260,7 @@ def _comparar_celda(hechos: dict, est: EstadoFinanciero, fila: Fila, c: int, eti
     oficial = next((h for h in candidatos if h[1] in esperadas), None)
     if oficial:
         return "diferencia", oficial[1], oficial[0] / mult
-    return "no_disponible", "", None
+    return "no_disponible", etiqueta_previa, None
 
 
 def comparar(doc: Documento, hechos: dict):

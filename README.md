@@ -4,10 +4,13 @@ Programa local que lee informes **10-K** y **10-Q** en PDF, extrae los estados
 financieros, verifica que las cifras sean correctas y las exporta a Excel en
 formato de contabilidad.
 
+También genera un **análisis financiero** en Excel: ratios, DuPont, análisis
+vertical y horizontal, WACC, ROIC y EVA, todo con fórmulas.
+
 El programa no usa inteligencia artificial ni servicios de pago. Los PDF no
 salen de tu equipo. Por internet solo viajan las consultas a la SEC (con el
-correo de contacto que ella exige) y, si pides el precio de la acción en el
-reporte resumen, el ticker de la empresa a Yahoo Finance.
+correo de contacto que ella exige) y, si pides datos de mercado, el ticker de
+la empresa a Yahoo Finance.
 
 Hay dos formas de cargar un informe:
 
@@ -241,6 +244,49 @@ Sobre el precio de la acción:
 - Si en la fecha no hubo mercado, se usa el último día hábil anterior y la
   celda lo indica en un comentario.
 
+### Análisis financiero
+
+El botón **Análisis financiero** genera un Excel aparte con los informes
+anuales (10-K) cargados. Cada empresa tiene estas hojas, con un año fiscal por
+columna:
+
+| Hoja | Contenido |
+|---|---|
+| `Estados` | Las cifras de los 10-K, en USD millones |
+| `Datos` | Las partidas clave (ventas, EBIT, deuda…) y de dónde sale cada una |
+| `Ratios` | Liquidez, solvencia, rentabilidad, actividad y caja |
+| `DuPont` | El ROE en 3 y en 5 factores, y qué factor explica su cambio |
+| `Vertical` | Cada partida como porcentaje de los ingresos o del activo |
+| `Horizontal` | Variación anual de cada partida y crecimiento compuesto |
+| `WACC` | Costo de capital, con supuestos editables |
+| `EVA` | NOPAT, capital invertido, ROIC y valor económico agregado |
+
+Solo están escritos los números de `Estados` y los supuestos (en azul). Lo
+demás son fórmulas: puedes seguir cualquier resultado hasta el informe, y si
+cambias un supuesto todo se recalcula.
+
+Cómo se obtiene el WACC de cada año, a su fecha de cierre:
+
+| Supuesto | Fuente |
+|---|---|
+| Tasa libre de riesgo | Bono del Tesoro de EE. UU. a 10 años ([Treasury](https://home.treasury.gov)) |
+| Prima de riesgo | Prima implícita del S&P 500 ([Damodaran, NYU Stern](https://pages.stern.nyu.edu/~adamodar/)) |
+| Beta | 60 rendimientos mensuales frente al S&P 500, con ajuste de Blume (se puede quitar) |
+| Costo de la deuda | Intereses ÷ deuda; como mínimo, la tasa libre de riesgo |
+| Impuesto | Tasa legal de EE. UU.: 21% desde 2018 y 35% antes. La efectiva se muestra como referencia |
+| Pesos | Capitalización bursátil y deuda en libros |
+
+Ten en cuenta:
+
+- Los ratios usan saldos al cierre, no promedios.
+- La deuda no incluye arrendamientos operativos.
+- Si la empresa no publica sus intereses (Apple no los separa), se usa la tasa
+  libre de riesgo como costo de su deuda.
+- En bancos y aseguradoras no se calculan WACC, ROIC ni EVA.
+- El WACC es una estimación: cambia bastante con la beta y la prima de riesgo.
+- Si una fuente de internet no responde, ese supuesto queda vacío y puedes
+  escribirlo a mano.
+
 Columnas útiles de **Base de datos**:
 
 - **Cuenta (original)**: la etiqueta en inglés del informe.
@@ -297,6 +343,10 @@ haz tus análisis en otras hojas o en otro libro.
 .venv/bin/python probar.py --empresa AAPL --anios 2025,2024 --resumen resumen.xlsx --partidas "Ingresos totales; Inventarios"
 ```
 
+```bash
+.venv/bin/python probar.py --empresa AAPL --anios 2025,2024,2023 --analisis analisis.xlsx
+```
+
 `python probar.py --help` muestra todas las opciones.
 
 ## Para programadores
@@ -307,7 +357,7 @@ al comienzo qué hace y por qué.
 ```
 PDF ──► pdf_extraccion ─┐
                         ├─► Documento ─► verificacion ─► sec ─► excel / resumen
-SEC ──► edgar ──────────┘   (modelos)    (sumas)       (XBRL)
+SEC ──► edgar ──────────┘   (modelos)    (sumas)       (XBRL)   / hojas_analisis
         ├ paginas_r   lee las páginas de datos de la SEC
         └ impreso     ajusta los signos al informe original
 ```
@@ -325,7 +375,9 @@ SEC ──► edgar ──────────┘   (modelos)    (sumas)    
 | `sec.py` | Consulta la SEC y compara cada cifra con los datos oficiales |
 | `series.py` | Reúne cada partida de todos los informes en una serie de tiempo |
 | `hojas.py`, `hojas_series.py`, `excel.py`, `resumen.py` | Escriben los libros de Excel |
-| `precios.py` | Precio de la acción en una fecha |
+| `analisis.py`, `hojas_analisis.py` | Localizan las partidas clave y escriben el análisis financiero |
+| `mercado.py`, `precios.py` | Tasa libre de riesgo, prima de riesgo, precio, divisiones y beta |
+| `red.py` | Consultas a sitios distintos de la SEC |
 | `ui/` | La ventana (PySide6) |
 | `cli.py` | El uso sin ventana |
 
@@ -354,8 +406,8 @@ Windows, lo prueba y lo adjunta a esa versión.
 
 Las cifras provienen de los informes que las empresas presentan a la SEC
 (EDGAR). Los precios de las acciones vienen de Yahoo Finance, que no es una
-fuente oficial. Este programa no está afiliado a la SEC, a Yahoo ni a ninguna
-de las empresas que menciona. Sus resultados sirven para estudiar y analizar;
+fuente oficial; la prima de riesgo la calcula y publica Aswath Damodaran. Este
+programa no está afiliado a ninguno de ellos ni a las empresas que menciona. Sus resultados sirven para estudiar y analizar;
 no son una recomendación de inversión. Contrasta las cifras con el informe
 original antes de publicarlas o de tomar una decisión.
 

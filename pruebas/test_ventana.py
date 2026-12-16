@@ -92,6 +92,16 @@ def test_la_seleccion_de_partidas_del_resumen(ventana):
     assert dlg.informes_elegidos() == [] and not dlg.b_ok.isEnabled()
 
 
+def test_el_boton_de_analisis_exige_un_informe_anual(ventana):
+    assert ventana.ac_analisis.isEnabled()
+    dlg = dialogos.DialogoAnalisis(ventana, ventana.docs, "/tmp")
+    assert dlg.ruta.endswith("Análisis financiero AAA-BBB-CCC.xlsx")
+    for doc in ventana.docs:
+        doc.formulario = "10-Q"
+    ventana._actualizar_acciones()
+    assert not ventana.ac_analisis.isEnabled() and ventana.ac_exportar.isEnabled()
+
+
 def test_las_tareas_responden_en_el_hilo_de_la_ventana(app):
     hilos, tarea = [], Tarea(lambda: 7)
     tarea.hecho.connect(lambda r: hilos.append((r, QThread.currentThread() is app.thread())))

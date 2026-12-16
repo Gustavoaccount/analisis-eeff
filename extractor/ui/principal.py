@@ -22,13 +22,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import NOMBRE_APP, __version__, excel, resumen
+from .. import NOMBRE_APP, __version__, excel, hojas_analisis, resumen
 from ..config import ajustes, correo, usar_sec
 from ..modelos import Documento, EstadoFinanciero
 from ..verificacion import verificar_documento
 from .dialogo_resumen import DialogoResumen
 from .dialogo_sec import DialogoSEC
-from .dialogos import DialogoConfig, DialogoExportar
+from .dialogos import DialogoAnalisis, DialogoConfig, DialogoExportar
 from .estilo import AZUL, COLORES, NOMBRES_CORTOS, TEXTO_SEMAFORO, aplicar_tema, etiqueta, icono_app, punto_de_color
 from .tablas import TablaEstado, TablaPruebas
 from .tareas import Procesador, Tarea
@@ -56,6 +56,9 @@ AYUDA = (
     "columna por partida, con la fecha de cierre, la fecha de presentación ante la SEC, el precio de "
     "cierre de la acción en ambas fechas y un gráfico por partida. Puedes guardar tu selección de "
     "partidas para repetirla con otra empresa.<br><br>"
+    "<b>Análisis financiero</b><br>"
+    "Genera un Excel aparte con los informes anuales (10-K) cargados: ratios, DuPont, análisis vertical y "
+    "horizontal, WACC, ROIC y EVA. Todo son fórmulas, y los supuestos del WACC se pueden cambiar.<br><br>"
     "<b>Verificaciones</b><br>"
     "• Internas: cada total es la suma de sus partidas, Activo = Pasivo + Patrimonio, el flujo de "
     "efectivo cuadra con el efectivo inicial y final, y la utilidad neta coincide entre estados.<br>"
@@ -123,6 +126,9 @@ class Ventana(QMainWindow):
         accion("Ayuda", self.ayuda)
         self.ac_resumen = accion("Reporte resumen", self.reporte_resumen)
         self.ac_resumen.setToolTip("Excel con la evolución de las partidas que elijas, en los informes que elijas")
+        self.ac_analisis = accion("Análisis financiero", self.analisis_financiero)
+        self.ac_analisis.setToolTip("Excel con ratios, DuPont, análisis vertical y horizontal, WACC, ROIC y EVA.\n"
+                                    "Necesita al menos un informe anual (10-K)")
         self.ac_exportar = accion("Exportar a Excel", self.exportar, True)
 
     def _panel_lista(self) -> QWidget:
@@ -186,6 +192,7 @@ class Ventana(QMainWindow):
         self.ac_reverificar.setEnabled(hay)
         self.ac_exportar.setEnabled(con_datos)
         self.ac_resumen.setEnabled(con_datos)
+        self.ac_analisis.setEnabled(any(d.estados and d.formulario == "10-K" for d in self.docs))
 
     # ---------------------------------------------------------------- arrastrar y soltar
     @staticmethod
@@ -494,6 +501,16 @@ class Ventana(QMainWindow):
                     "correo": correo()}
         self._generar_excel(lambda: resumen.exportar(docs, dlg.ruta, **opciones), dlg.chk_abrir.isChecked())
 
+    def analisis_financiero(self):
+        docs = self._docs_para_exportar("Análisis financiero")
+        if not docs:
+            return
+        dlg = DialogoAnalisis(self, docs, self._carpeta_sugerida(docs))
+        if dlg.exec():
+            con_mercado, contacto = dlg.chk_mercado.isChecked(), correo()
+            self._generar_excel(lambda: hojas_analisis.exportar(docs, dlg.ruta, con_mercado, contacto),
+                                dlg.chk_abrir.isChecked())
+
     def _generar_excel(self, funcion, abrir: bool):
         """Genera un Excel en segundo plano.  `funcion` devuelve (ruta, avisos)."""
         def listo(resultado):
@@ -521,6 +538,7 @@ class Ventana(QMainWindow):
         tarea.fallo.connect(fallo)
         self.ac_exportar.setEnabled(False)
         self.ac_resumen.setEnabled(False)
+        self.ac_analisis.setEnabled(False)
         self.statusBar().showMessage("Generando el Excel…")
         self._iniciar(tarea)
 

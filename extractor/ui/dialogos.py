@@ -27,10 +27,19 @@ def botones(dialogo: QDialog, aceptar: str) -> QDialogButtonBox:
     """Botones «aceptar» y «Cancelar» conectados a `dialogo.aceptar` y `dialogo.reject`."""
     bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
     bb.button(QDialogButtonBox.Ok).setText(aceptar)
+    bb.button(QDialogButtonBox.Ok).setMinimumWidth(30 + 9 * len(aceptar))  # la negrita no cabe en el ancho normal
     bb.button(QDialogButtonBox.Cancel).setText("Cancelar")
     bb.accepted.connect(dialogo.aceptar)
     bb.rejected.connect(dialogo.reject)
     return bb
+
+
+def elegir_excel(dialogo: QDialog, campo: QLineEdit, opciones=None):
+    """Botón «Elegir…»: pregunta dónde guardar y escribe la ruta en el campo."""
+    ruta, _ = QFileDialog.getSaveFileName(dialogo, "Archivo de Excel", campo.text(), "Libro de Excel (*.xlsx)",
+                                          options=opciones or QFileDialog.Options())
+    if ruta:
+        campo.setText(con_extension(ruta))
 
 
 def con_extension(ruta: str) -> str:
@@ -121,11 +130,7 @@ class DialogoExportar(QDialog):
         self.txt_ruta.setText(ruta)
 
     def elegir(self):
-        opciones = QFileDialog.DontConfirmOverwrite if self.rb_maestro.isChecked() else QFileDialog.Options()
-        ruta, _ = QFileDialog.getSaveFileName(self, "Archivo de Excel", self.txt_ruta.text(),
-                                              "Libro de Excel (*.xlsx)", options=opciones)
-        if ruta:
-            self.txt_ruta.setText(con_extension(ruta))
+        elegir_excel(self, self.txt_ruta, QFileDialog.DontConfirmOverwrite if self.rb_maestro.isChecked() else None)
 
     def aceptar(self):
         ruta = self.txt_ruta.text().strip()
@@ -147,3 +152,56 @@ class DialogoExportar(QDialog):
     @property
     def maestro(self):
         return self.rb_maestro.isChecked()
+
+
+class DialogoAnalisis(QDialog):
+    """Análisis financiero: qué incluye, si consulta datos de mercado y dónde guardarlo."""
+
+    def __init__(self, padre, docs, carpeta):
+        super().__init__(padre)
+        self.setWindowTitle("Análisis financiero")
+        self.setMinimumWidth(640)
+        s = ajustes()
+        anios = {}
+        for d in docs:
+            if d.formulario == "10-K" and d.fin_periodo:
+                anios.setdefault(d.ticker or d.empresa, set()).add(d.anio_fiscal or d.fin_periodo.year)
+        v = QVBoxLayout(self)
+        v.addWidget(etiqueta("Ratios, DuPont, análisis vertical y horizontal, WACC, ROIC y EVA", "titulo"))
+        v.addWidget(etiqueta("Se usan los informes anuales (10-K) cargados. Cuantos más años cargues, más completa "
+                             "es la evolución.", "sub"))
+        for empresa, lista in anios.items():
+            v.addWidget(etiqueta(f"•  {empresa}: años fiscales {', '.join(map(str, sorted(lista)))}"))
+        self.chk_mercado = QCheckBox("Calcular WACC, ROIC y EVA (consulta en internet la tasa del Tesoro, la prima de "
+                                     "riesgo,\nel precio de la acción y su beta)")
+        self.chk_mercado.setChecked(s.value("analisis_mercado", True, type=bool))
+        v.addWidget(self.chk_mercado)
+        v.addWidget(etiqueta("Fuentes: Departamento del Tesoro de EE. UU., Aswath Damodaran (NYU Stern) y Yahoo "
+                             "Finance, que no es oficial. Solo se envía el ticker. Todos los supuestos se pueden "
+                             "cambiar en el Excel.", "sub"))
+        nombres = "-".join(list(anios)[:3]) or "empresa"
+        self.txt_ruta = QLineEdit(os.path.join(s.value("carpeta_analisis", carpeta, type=str),
+                                               f"Análisis financiero {nombres}.xlsx"))
+        b = QPushButton("Elegir…")
+        b.clicked.connect(lambda: elegir_excel(self, self.txt_ruta))
+        fila = QHBoxLayout()
+        fila.addWidget(self.txt_ruta, 1)
+        fila.addWidget(b)
+        v.addLayout(fila)
+        self.chk_abrir = QCheckBox("Abrir el Excel al terminar")
+        self.chk_abrir.setChecked(s.value("abrir_excel", True, type=bool))
+        v.addWidget(self.chk_abrir)
+        v.addWidget(botones(self, "Generar análisis"))
+
+    def aceptar(self):
+        if not self.ruta:
+            return
+        s = ajustes()
+        s.setValue("analisis_mercado", self.chk_mercado.isChecked())
+        s.setValue("carpeta_analisis", os.path.dirname(self.ruta))
+        s.setValue("abrir_excel", self.chk_abrir.isChecked())
+        self.accept()
+
+    @property
+    def ruta(self) -> str:
+        return self.txt_ruta.text().strip()
