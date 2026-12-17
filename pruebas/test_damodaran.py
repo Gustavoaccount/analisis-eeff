@@ -3,45 +3,25 @@ import io
 import json
 
 import pytest
+from betas_ejemplo import archivo, tabla
 from openpyxl import Workbook
 
 from extractor import config, damodaran, mercado, red
 
 
-class HojaFalsa:
-    """Lo que se usa de una hoja de xlrd (que solo lee: no puede crear archivos .xls de prueba)."""
-
-    def __init__(self, filas):
-        self.filas, self.nrows = filas, len(filas)
-
-    def row_values(self, i):
-        return self.filas[i]
-
-
-def poner_tabla(monkeypatch, filas):
-    libro = type("Libro", (), {"datemode": 0, "sheets": lambda _: [HojaFalsa([["Notas", ""]]), HojaFalsa(filas)]})()
-    monkeypatch.setattr(damodaran.xlrd, "open_workbook", lambda **_: libro)
-
-
-def test_leer_tabla_con_titulos_de_otros_anios(monkeypatch):
-    poner_tabla(monkeypatch, [
-        ["Date updated:", 46027.0, ""],
-        ["Industry  Name", "Number of firms", "Beta ", "Tax rate", "Unlevered beta corrected for cash"],
-        ["Semiconductor ", 66.0, 1.52, 0.05, 1.5],
-        ["Publshing & Newspapers", 20.0, 1.0, "NA", 0.8],
-        ["", "", "", "", ""]])
-    t = damodaran._leer_tabla(b"")
-    assert (t.anio, t.actualizada) == (2025, dt.date(2026, 1, 5))
-    assert list(t.industrias) == ["Semiconductor", "Publishing & Newspapers"]
-    assert t.industrias["Semiconductor"]["Effective Tax rate"] == 0.05
-    assert t.industrias["Publishing & Newspapers"]["Effective Tax rate"] is None
-    assert t.beta("Semiconductor") == 1.5 and t.beta("Otra") is None
+def test_leer_tabla():
+    t = damodaran._leer_tabla(archivo(2025, {"Semiconductor ": 1.5, "Publshing & Newspapers": None},
+                                      corregida_con_formula=False))
+    assert t.anio == 2025
+    assert t.betas == pytest.approx({"Semiconductor": 1.5 / 1.4 / 0.9, "Publishing & Newspapers": 0})
+    assert t.nombres == {"Semiconductor": "Semiconductor ", "Publishing & Newspapers": "Publshing & Newspapers"}
+    assert (t.hoja, t.cabecera, t.ultima, t.columna) == (1, 3, 5, 7)
 
 
 def test_avisa_si_la_tabla_cambia_de_formato(monkeypatch):
-    poner_tabla(monkeypatch, [["Otra cosa", "x"]])
+    monkeypatch.setattr(damodaran, "CORREGIDA", "Otro título")
     with pytest.raises(RuntimeError, match="formato"):
-        damodaran._leer_tabla(b"")
+        damodaran._leer_tabla(archivo(2025, {"Semiconductor": 1.5}))
 
 
 def test_si_la_tabla_del_anio_no_esta_publicada_se_usa_la_anterior(monkeypatch):
@@ -51,7 +31,8 @@ def test_si_la_tabla_del_anio_no_esta_publicada_se_usa_la_anterior(monkeypatch):
             raise LookupError("no existe")
         return b"2025"
     monkeypatch.setattr(red, "obtener", obtener)
-    monkeypatch.setattr(damodaran, "_leer_tabla", lambda c: damodaran.Tabla(int(c), dt.date(2026, 1, 5), {}))
+    de_2025 = tabla(2025, {})
+    monkeypatch.setattr(damodaran, "_leer_tabla", lambda _: de_2025)
     monkeypatch.setattr(damodaran, "_tablas", {})
     assert damodaran.tabla_para(dt.date(2026, 12, 31)).anio == 2025
     with pytest.raises(LookupError):

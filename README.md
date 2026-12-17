@@ -260,7 +260,8 @@ columna:
 | `Horizontal` | Variación anual de cada partida y crecimiento compuesto |
 | `WACC` | Costo de capital, con supuestos editables |
 | `EVA` | NOPAT, capital invertido, ROIC y valor económico agregado |
-| `Betas Damodaran` | Betas por industria de cada año usado (una sola hoja para todas las empresas) |
+| `Betas 2021`… | Las tablas de betas por industria de Damodaran, tal como las publica: una hoja por cada año usado, para todas las empresas |
+| `Explanations & FAQ` | Su explicación de cada variable (en inglés), la del año más reciente |
 
 Solo están escritos los números de `Estados` y los supuestos (en azul). Lo
 demás son fórmulas: puedes seguir cualquier resultado hasta el informe, y si
@@ -288,6 +289,13 @@ Damodaran asigna a la empresa; se puede cambiar en una lista desplegable.
 **Beta de la empresa.** 60 rendimientos mensuales frente al S&P 500, con ajuste
 de Blume (se puede quitar).
 
+Las hojas `Betas` son copias de los archivos de Damodaran, con su formato y sus
+fórmulas, y el WACC lee directamente de ellas. Arriba, en amarillo, él deja
+elegir si desapalanca con la tasa marginal o con la efectiva: al cambiarlo se
+recalculan también el WACC y el EVA de ese año. En algunas tablas (2018, 2020,
+2024 y las anteriores a 2017) publicó la beta corregida como número, sin
+fórmula: en esas, el cambio no llega al WACC.
+
 En la hoja `WACC`, la fila «¿Qué beta usar?» elige entre las dos (1 = industria,
 0 = empresa) y recalcula el WACC y el EVA. Al final se ven ambos WACC.
 
@@ -299,6 +307,7 @@ Ten en cuenta:
   industria, ese año usa la beta de la empresa y el programa avisa.
 - La lista de empresas e industrias pesa 8 MB. Se descarga la primera vez y se
   renueva cada 90 días.
+- La deuda de Damodaran incluye arrendamientos; la de este análisis, no.
 - Los ratios usan saldos al cierre, no promedios.
 - La deuda no incluye arrendamientos operativos.
 - Si la empresa no publica sus intereses (Apple no los separa), se usa la tasa
@@ -397,7 +406,8 @@ SEC ──► edgar ──────────┘   (modelos)    (sumas)    
 | `series.py` | Reúne cada partida de todos los informes en una serie de tiempo |
 | `hojas.py`, `hojas_series.py`, `excel.py`, `resumen.py` | Escriben los libros de Excel |
 | `analisis.py`, `hojas_analisis.py` | Localizan las partidas clave y escriben el análisis financiero |
-| `damodaran.py`, `hojas_betas.py` | Betas por industria, industria de cada empresa y su hoja de Excel |
+| `damodaran.py`, `hojas_betas.py` | Betas por industria, industria de cada empresa y sus hojas de Excel |
+| `copia_xls.py` | Copia hojas de un `.xls` antiguo con su formato y sus fórmulas |
 | `mercado.py`, `precios.py` | Tasa libre de riesgo, prima de riesgo, precio, divisiones y beta |
 | `red.py` | Consultas a sitios distintos de la SEC |
 | `ui/` | La ventana (PySide6) |

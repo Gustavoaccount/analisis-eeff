@@ -13,7 +13,8 @@ año fiscal por columna, del más antiguo al más reciente:
               apalancada con la deuda de la empresa, o la de la propia empresa
   EVA         NOPAT, capital invertido, ROIC y valor económico agregado
 
-Al final, la hoja «Betas Damodaran» tiene las betas por industria de los años usados (hojas_betas.py).
+Al final van las tablas de betas por industria de Damodaran de los años usados, tal como las publica
+(hojas_betas.py).
 
 Solo son números escritos los de Estados y los supuestos del WACC (en azul);
 todo lo demás son fórmulas, para poder seguir cada resultado hasta el informe
@@ -30,7 +31,7 @@ from openpyxl.styles import Alignment
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
-from . import damodaran, edgar, hojas, hojas_betas, mercado
+from . import damodaran, edgar, hojas, mercado
 from .analisis import (
     ACCIONES,
     MAGNITUDES,
@@ -41,7 +42,7 @@ from .analisis import (
     avisos_de_datos,
     preparar,
 )
-from .hojas_betas import HojaBetas
+from .hojas_betas import HojasBetas, nombre_de_hoja
 from .modelos import ESTADOS
 from .series import TIPOS
 
@@ -394,7 +395,7 @@ class _Industria:
     tablas: tuple = ()                     # una damodaran.Tabla o None por año
 
 
-def _hoja_wacc(wb, e: Empresa, datos: _Datos, mercados: list, industria: _Industria, betas: HojaBetas | None) -> tuple:
+def _hoja_wacc(wb, e: Empresa, datos: _Datos, mercados: list, industria: _Industria, betas: HojasBetas | None) -> tuple:
     """Devuelve (hoja, fila de la tasa de impuesto, fila del WACC)."""
     h = _HojaAnual(wb, e, "WACC", [
         "Costo promedio ponderado del capital a la fecha de cierre de cada año. En azul, los supuestos: cámbialos y "
@@ -413,9 +414,10 @@ def _hoja_wacc(wb, e: Empresa, datos: _Datos, mercados: list, industria: _Indust
         return h.escribir(_Fila(nombre, [datos.f(expresion, n, **{k: h.ref(f, n, False) for k, f in filas.items()})
                                          for n in anios], formato, nota, destacada))
 
-    def validar(fila, validacion):
+    def validar(validacion, fila, *columnas):
         h.ws.add_data_validation(validacion)
-        validacion.add(f"{h.ref(fila, 0, False)}:{h.ref(fila, len(e.anios) - 1, False)}")
+        for n in columnas:
+            validacion.add(h.ref(fila, n, False))
 
     h.seccion("Supuestos generales")
     libre = supuesto("Tasa libre de riesgo", "tasa_libre", TASA, mercado.FUENTE_TESORO)
@@ -443,7 +445,8 @@ def _hoja_wacc(wb, e: Empresa, datos: _Datos, mercados: list, industria: _Indust
                       "Deuda ÷ (Capitalización + Deuda)", cap=capitalizacion, deu=deuda)
 
     h.seccion("Beta de la industria, apalancada con la deuda de la empresa (Hamada)")
-    grupo = h.escribir(_Fila("Industria", [industria.nombre or None] * len(e.anios), "@",
+    grupo = h.escribir(_Fila("Industria", [t.nombres.get(industria.nombre) if t else None
+                                           for t in industria.tablas], "@",
                              f"Se elige de la lista. Damodaran clasifica así a {industria.origen}" if industria.origen
                              else "Elígela de la lista desplegable", supuesto=True))
     h.ws.row_dimensions[grupo].height = 40
@@ -452,9 +455,9 @@ def _hoja_wacc(wb, e: Empresa, datos: _Datos, mercados: list, industria: _Indust
     sin_deuda = h.escribir(_Fila(
         "Beta desapalancada de la industria",
         [betas.formula(t.anio, h.ref(grupo, n, False)) if t else None for n, t in enumerate(industria.tablas)], "0.00",
-        f"Hoja {hojas_betas.NOMBRE}: beta sin deuda y corregida por efectivo. Es un promedio de la industria: no "
-        "recoge negocios distintos dentro de la empresa",
-        comentarios=tuple(f"Damodaran (NYU Stern), datos al cierre de {t.anio}" if t else "Tabla no disponible"
+        "«Unlevered beta corrected for cash» de la hoja Betas de ese año: sin deuda y sin efectivo. Es un promedio de "
+        "la industria: no recoge negocios distintos dentro de la empresa",
+        comentarios=tuple(f"Damodaran (NYU Stern), hoja {nombre_de_hoja(t.anio)}" if t else "Tabla no disponible"
                           for t in industria.tablas)))
     razon = calculo("D/E de la empresa", "{deu}/{cap}", PORCENTAJE, "Deuda financiera ÷ Capitalización bursátil",
                     deu=deuda, cap=capitalizacion)
@@ -473,7 +476,7 @@ def _hoja_wacc(wb, e: Empresa, datos: _Datos, mercados: list, industria: _Indust
 
     h.seccion("Costo del capital propio (CAPM)")
     elegida = h.escribir(_Fila("¿Qué beta usar? (1 = industria, 0 = empresa)",
-                               [int(bool(t and t.beta(industria.nombre))) for t in industria.tablas], "0",
+                               [int(bool(t and t.betas.get(industria.nombre))) for t in industria.tablas], "0",
                                "Al cambiarlo se recalculan el WACC y el EVA de ese año", supuesto=True))
     usada = h.escribir(_Fila("Beta usada", [_formula(
         f"IF({h.ref(elegida, n, False)}=1,{h.ref(de_industria, n, False)},{h.ref(de_empresa, n, False)})",
@@ -502,11 +505,12 @@ def _hoja_wacc(wb, e: Empresa, datos: _Datos, mercados: list, industria: _Indust
                 "Para comparar: no depende de la beta elegida",
                 w1=w_propio, libre_=libre, beta=beta, prima=prima, w2=w_deuda, k2=despues)
     h.terminar()
-    if betas:
-        validar(grupo, betas.lista_desplegable())
+    for n, t in enumerate(industria.tablas):                # cada año, con las industrias de su propia tabla
+        if t:
+            validar(betas.lista_desplegable(t.anio), grupo, n)
     for fila in (peso, elegida):
-        validar(fila, DataValidation(type="whole", operator="between", formula1="0", formula2="1",
-                                     errorTitle="Opción", error="Escribe 1 o 0."))
+        validar(DataValidation(type="whole", operator="between", formula1="0", formula2="1",
+                               errorTitle="Opción", error="Escribe 1 o 0."), fila, *anios)
     return h, impuesto, wacc
 
 
@@ -620,14 +624,15 @@ def _industrias(empresas: list, avisos: list) -> dict:
             avisos.append(f"{e.clave} no figura en la lista de empresas de Damodaran. Elige su industria en la hoja "
                           "WACC y pon 1 en «¿Qué beta usar?»; mientras tanto se usa la beta de la empresa.")
             continue
-        faltan = [str(inf.anio) for inf, t in zip(e.anios, i.tablas, strict=True) if t and not t.beta(i.nombre)]
+        faltan = [str(inf.anio) for inf, t in zip(e.anios, i.tablas, strict=True) if t and not t.betas.get(i.nombre)]
         if faltan:
             avisos.append(f"{e.clave}: la tabla de Damodaran no tiene la industria «{i.nombre}» para "
                           f"{', '.join(faltan)}. Esos años usan la beta de la empresa.")
     return resultado
 
 
-def _escribir_empresa(wb, e: Empresa, industria: _Industria | None, betas: HojaBetas | None, correo: str, avisos: list):
+def _escribir_empresa(wb, e: Empresa, industria: _Industria | None, betas: HojasBetas | None, correo: str,
+                      avisos: list):
     """`industria` es None si no se calcula el WACC."""
     estados, filas = _hoja_estados(wb, e)
     datos = _Datos(wb, e, estados, filas)
@@ -650,7 +655,7 @@ def exportar(docs: list, ruta: str, con_mercado: bool = True, correo: str = ""):
     """Escribe el libro de análisis financiero.  Devuelve (ruta, avisos).
 
     Solo usa los informes anuales (10-K).  Con `con_mercado=False` no consulta internet y omite
-    las hojas WACC, EVA y Betas Damodaran.
+    las hojas WACC, EVA y las de betas.
     """
     empresas = preparar(docs)
     if not empresas:
@@ -661,11 +666,12 @@ def exportar(docs: list, ruta: str, con_mercado: bool = True, correo: str = ""):
     del wb[wb.sheetnames[0]]
     industrias = _industrias([e for e in empresas if not e.es_financiera], avisos) if con_mercado else {}
     tablas = {t.anio: t for i in industrias.values() for t in i.tablas if t}
-    betas = HojaBetas(wb, tablas) if tablas else None
+    betas = HojasBetas(wb, tablas) if tablas else None
+    originales = list(wb.worksheets)       # se escriben primero, porque las demás las leen, y se dejan al final
     for e in empresas:
         _escribir_empresa(wb, e, industrias.get(e.clave), betas, correo, avisos)
-    if betas:                              # se escribe primero, porque las demás la leen, y se deja al final
-        wb.move_sheet(betas.ws, len(wb.sheetnames))
+    for ws in originales:
+        wb.move_sheet(ws, len(wb.sheetnames))
     wb.active = wb.sheetnames.index(hojas.nombre_de_hoja(empresas[0].clave, "Ratios"))
     wb.properties.created = dt.datetime.now()
     hojas.guardar(wb, ruta)

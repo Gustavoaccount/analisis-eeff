@@ -35,12 +35,7 @@ URL_EMPRESAS = SITIO + "pc/datasets/indname.xlsx"
 PRIMER_ANIO = 2013                     # antes, las industrias y el formato eran otros
 VIGENCIA = 90                          # días que vale la copia local de la lista de empresas
 
-INDUSTRIA, CORREGIDA = "Industry Name", "Unlevered beta corrected for cash"
-# Columnas de la tabla, con el título que usa Damodaran hoy
-COLUMNAS = ("Number of firms", "Beta", "D/E Ratio", "Effective Tax rate", "Unlevered beta", "Cash/Firm value",
-            CORREGIDA, "HiLo Risk", "Standard deviation of equity",
-            "Standard deviation in operating income (last 10 years)")
-_TITULOS_ANTERIORES = {"tax rate": "effective tax rate"}
+CORREGIDA = "Unlevered beta corrected for cash"
 _ERRATAS = {"Publshing & Newspapers": "Publishing & Newspapers"}
 _SIN_VALOR_EN_EL_NOMBRE = {"INC", "CORP", "CORPORATION", "CO", "COMPANY", "COMPANIES", "LTD", "LIMITED", "PLC", "LLC",
                            "LP", "NV", "SA", "THE", "DE", "NEW"}
@@ -49,14 +44,16 @@ _tablas: dict = {}
 
 @dataclass
 class Tabla:
-    """Betas por industria con datos al cierre de `anio`."""
+    """Tabla de betas por industria, con datos al cierre de `anio`.  Las posiciones cuentan desde cero."""
     anio: int
-    actualizada: dt.date
-    industrias: dict                   # {industria: {columna: valor}}, en el orden de Damodaran
-
-    def beta(self, industria: str) -> float | None:
-        """Beta desapalancada corregida por efectivo."""
-        return self.industrias.get(industria, {}).get(CORREGIDA)
+    betas: dict                        # {industria: beta desapalancada corregida por efectivo, o None}
+    nombres: dict                      # {industria: cómo está escrita en la tabla de ese año}
+    contenido: bytes                   # el archivo .xls tal como se descargó
+    libro: xlrd.Book
+    hoja: int                          # índice de la hoja de la tabla
+    cabecera: int                      # fila de los encabezados
+    ultima: int                        # fila de la última industria
+    columna: int                       # columna de la beta corregida
 
 
 # --------------------------------------------------------------------------- tablas de betas
@@ -66,7 +63,7 @@ def _limpio(valor) -> str:
 
 
 def _leer_tabla(contenido: bytes) -> Tabla:
-    libro = xlrd.open_workbook(file_contents=contenido)
+    libro = xlrd.open_workbook(file_contents=contenido, formatting_info=True)
     for hoja in libro.sheets():
         filas = [hoja.row_values(i) for i in range(hoja.nrows)]
         cab = next((i for i, f in enumerate(filas) if len(f) > 1 and _limpio(f[1]).lower() == "number of firms"), None)
@@ -77,18 +74,17 @@ def _leer_tabla(contenido: bytes) -> Tabla:
     fecha = next((v for f in filas[:cab] for rotulo, v in pairwise(f)
                   if _limpio(rotulo).lower().startswith("date updated") and isinstance(v, float)), None)
     titulos = [_limpio(t).lower() for t in filas[cab]]
-    titulos = [_TITULOS_ANTERIORES.get(t, t) for t in titulos]
-    posiciones = {c: titulos.index(c.lower()) for c in COLUMNAS if c.lower() in titulos}
-    if fecha is None or CORREGIDA not in posiciones:
+    if fecha is None or CORREGIDA.lower() not in titulos:
         raise RuntimeError("la tabla de betas de Damodaran cambió de formato")
-    actualizada = xlrd.xldate_as_datetime(fecha, libro.datemode).date()
-    industrias = {}
-    for f in filas[cab + 1:]:
+    columna, betas, nombres, ultima = titulos.index(CORREGIDA.lower()), {}, {}, cab
+    for i, f in enumerate(filas[cab + 1:], start=cab + 1):
         nombre = _limpio(f[0])
         if nombre:
-            industrias[_ERRATAS.get(nombre, nombre)] = {c: f[k] if isinstance(f[k], float) else None
-                                                        for c, k in posiciones.items()}
-    return Tabla(actualizada.year - 1, actualizada, industrias)
+            nombre = _ERRATAS.get(nombre, nombre)
+            betas[nombre] = f[columna] if isinstance(f[columna], float) else None
+            nombres[nombre], ultima = str(f[0]), i
+    anio = xlrd.xldate_as_datetime(fecha, libro.datemode).year - 1         # se publica en enero del año siguiente
+    return Tabla(anio, betas, nombres, contenido, libro, hoja.number, cab, ultima, columna)
 
 
 def _tabla(anio: int) -> Tabla:
