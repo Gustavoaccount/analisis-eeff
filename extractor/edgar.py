@@ -239,9 +239,11 @@ def _descargar_estados(doc: Documento, informe: Informe, correo: str):
             est = paginas_r.leer_estado(sec.descargar(url, correo), tipo, titulo, informe.formulario)
         except Exception as e:  # noqa: BLE001  (un estado ilegible no impide leer los demás)
             doc.avisos.append(f"No se pudo leer «{titulo}»: {e}")
+            doc.no_leidos.append(titulo)
             continue
         if est is None:
             doc.avisos.append(f"No se pudo interpretar «{titulo}».")
+            doc.no_leidos.append(titulo)
             continue
         est.url = url
         doc.estados.append(est)

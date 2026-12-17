@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from itertools import combinations
 
 from .estandar import FLUJOS
 from .modelos import ESTADO_SEC, Documento, EstadoFinanciero, Fila, Prueba
@@ -163,6 +164,30 @@ def _buscar_grupo(filas: list, t: int, cols: list, ncol: int, unidad: float, sal
     return con_desglose or redondeado or mejor
 
 
+def _con_lineas_del_final(filas: list, t: int, cols: list, ncol: int, tol: float, saltos: dict) -> _Grupo | None:
+    """Como `_buscar_grupo`, añadiendo una o dos líneas que la SEC coloca después del efectivo final.
+
+    Lo hace con las que llevan un desglose: en el informe impreso sí están encima de su total.  Solo se
+    admite si cuadra en todas las columnas.
+    """
+    ultimo = max((k for k, f in enumerate(filas) if f.estandar in FLUJOS), default=len(filas))
+    finales = [(k, f) for k, f in enumerate(filas) if k > ultimo and any(f.valores)]
+    agregados = [g for n in (1, 2) for g in combinations(finales, n)]
+    suma, partidas, j = [0.0] * ncol, [], t - 1
+    while j >= 0 and len(partidas) < MAX_PARTIDAS:
+        for c in range(ncol):
+            suma[c] += _valor(filas[j], c) or 0.0
+        partidas.append(j)
+        primera = saltos.get(j, j)
+        for g in agregados if len(partidas) >= 3 else ():
+            total = [suma[c] + sum(_valor(f, c) or 0.0 for _, f in g) for c in range(ncol)]
+            if all(abs(total[c] - filas[t].valores[c]) <= tol for c in cols):
+                return _Grupo(list(cols), primera, len(partidas) + len(g), total, partidas + [k for k, _ in g],
+                              con_desglose=True)
+        j = primera - 1
+    return None
+
+
 def _explicar_descuadre(filas: list, grupo: _Grupo, c: int, total: float, tol: float, de_pdf: bool) -> str:
     """Texto que ayuda a encontrar la cifra que impide que cuadre la columna `c`."""
     sobra = grupo.sumas[c] - total
@@ -219,6 +244,9 @@ def comprobar_totales(est: EstadoFinanciero, de_pdf: bool = True) -> list:
             otro = _buscar_grupo(filas, t, cols, ncol, unidad, {**implicitos, **comprobados})
             if otro and len(otro.cuadran) == len(cols) and not otro.por_redondeo:
                 grupo = otro
+        if est.tipo == "EFE" and not de_pdf and len(cols) >= 2 and (
+                grupo is None or 2 * len(grupo.cuadran) < len(cols)):
+            grupo = _con_lineas_del_final(filas, t, cols, ncol, tol, comprobados) or grupo
         nombre = f"Suma de partidas = {fila.etiqueta}"
         # basta con que cuadre en la mitad de las columnas para saber que el grupo es el correcto
         if grupo and (len(grupo.cuadran) == len(cols) or (len(cols) >= 2 and 2 * len(grupo.cuadran) >= len(cols))):
@@ -266,13 +294,20 @@ class _Ensayo:
     objetivo: Fila
     tol: float
     intermedias: list           # líneas intercaladas que hubo que sumar
+    resta_less: bool = False    # las intercaladas «Less: …» se restaron
 
     @property
     def fallos(self) -> int:
         return sum(1 for c, v in self.totales.items() if abs(v - self.objetivo.valores[c]) > self.tol)
 
 
-def _lineas_intermedias(est: EstadoFinanciero, objetivo: Fila, terminos: list, totales: dict, tol: float) -> list:
+def _aporte(fila: Fila, c: int, resta_less: bool) -> float:
+    v = _valor(fila, c) or 0.0
+    return -v if resta_less and _RE_RESTA.match(fila.etiqueta) else v
+
+
+def _lineas_intermedias(est: EstadoFinanciero, objetivo: Fila, terminos: list, totales: dict, tol: float,
+                        resta_less: bool) -> list:
     """Líneas entre los términos y el resultado que explican la diferencia en todas las columnas a la vez.
 
     `terminos` es [(término, fila)].  Se prueban todas las combinaciones, de menos a más líneas.
@@ -295,7 +330,7 @@ def _lineas_intermedias(est: EstadoFinanciero, objetivo: Fila, terminos: list, t
         return []
     for mascara in sorted(range(1, 2 ** len(entre)), key=int.bit_count):
         grupo = [f for k, f in enumerate(entre) if mascara >> k & 1]
-        if all(abs(v + sum(_valor(f, c) or 0.0 for f in grupo) - objetivo.valores[c]) <= tol
+        if all(abs(v + sum(_aporte(f, c, resta_less) for f in grupo) - objetivo.valores[c]) <= tol
                for c, v in totales.items()):
             return grupo
     return []
@@ -318,10 +353,13 @@ def _ensayar(est: EstadoFinanciero, objetivo: Fila, terminos: list, intermedias:
         return None
     ensayo = _Ensayo(totales, objetivo, tol, [])
     if intermedias and ensayo.fallos:
-        ensayo.intermedias = _lineas_intermedias(est, objetivo, filas, totales, tol)
+        for ensayo.resta_less in (False, True):
+            ensayo.intermedias = _lineas_intermedias(est, objetivo, filas, totales, tol, ensayo.resta_less)
+            if ensayo.intermedias:
+                break
         for f in ensayo.intermedias:
             for c in totales:
-                totales[c] += _valor(f, c) or 0.0
+                totales[c] += _aporte(f, c, ensayo.resta_less)
     return ensayo
 
 
@@ -483,6 +521,13 @@ def _comparar(nombre: str, periodo: str, est_a, v_a: float, est_b, v_b: float, g
                   "ok" if igual else ("error" if grave else "revisar"), "" if igual else detalle)
 
 
+def _otras_utilidades(er: EstadoFinanciero, periodo) -> list:
+    """Importes completos de todas las líneas de utilidad neta del estado de resultados en ese período."""
+    return [f.valores[c] * f.multiplicador(er) for c, p in enumerate(er.periodos) if p.clave() == periodo
+            for f in er.filas_datos() if not f.desglose and f.unidad == "monetario" and _valor(f, c) is not None
+            and re.search(r"^(consolidated )?net (income|loss|earnings)\b", f.etiqueta, re.I)]
+
+
 def _comprobar_utilidad_neta(er, otro) -> list:
     """La utilidad neta del estado de resultados es la misma que encabeza `otro` (flujos o integrales)."""
     if er is None or otro is None:
@@ -495,8 +540,13 @@ def _comprobar_utilidad_neta(er, otro) -> list:
     for (fecha, meses), v in _por_periodo(otro, cuenta, sin_escala=True).items():
         if (fecha, meses) not in base:
             continue
+        propia = base[(fecha, meses)]
+        if abs(propia - v) > TOLERANCIA * max(er.escala, otro.escala):
+            # uno puede partir de la utilidad de los accionistas y el otro incluir la de los no controladores
+            propia = next((u for u in _otras_utilidades(er, (fecha, meses))
+                           if abs(u - v) <= TOLERANCIA * max(er.escala, otro.escala)), propia)
         prueba = _comparar(f"{cuenta}: {er.nombre} = {otro.nombre}", f"{meses}M al {fecha.strftime('%d/%m/%Y')}",
-                           er, base[(fecha, meses)], otro, v)
+                           er, propia, otro, v)
         if prueba.resultado == "ok" or not parcial:
             pruebas.append(prueba)
     return pruebas
@@ -538,6 +588,9 @@ def verificar_documento(doc: Documento) -> list:
         pruebas.append(Prueba("Documento", "Están los tres estados principales", "—", None, None, "revisar",
                               f"Falta: {', '.join(faltan)}. " +
                               ("Revisa el PDF." if de_pdf else "Vuelve a descargar el informe.")))
+    elif doc.no_leidos:
+        pruebas.append(Prueba("Documento", "Se leyeron todos los estados del informe", "—", None, None, "revisar",
+                              f"Falta «{'», «'.join(doc.no_leidos)}». Quita el informe y vuelve a descargarlo."))
     er, eri, esf, efe = (doc.estado(t) for t in ("ER", "ERI", "ESF", "EFE"))
     if er:
         pruebas += _comprobar_resultados(er, de_pdf)

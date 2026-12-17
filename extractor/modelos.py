@@ -85,6 +85,11 @@ class Fila:
             return estado.escala_acciones
         return estado.escala
 
+    def multiplicador_sec(self, estado: EstadoFinanciero) -> float:
+        """Como `multiplicador`, pero tal como la empresa declaró la cifra a la SEC."""
+        mult = self.multiplicador(estado)
+        return mult / estado.correccion_acciones if self.unidad == "acciones" else mult
+
     def nombre_unidad(self, estado: EstadoFinanciero) -> str:
         """Unidad en texto.  El programa trabaja en dólares; si el informe usa otra moneda, se avisa."""
         if self.unidad == "por_accion":
@@ -103,6 +108,7 @@ class EstadoFinanciero:
     texto_unidades: str = ""
     escala: int = 1
     escala_acciones: int = 1
+    correccion_acciones: int = 1     # 1000 o 1000000 si la empresa no declaró que sus acciones van en miles o millones
     periodos: list = field(default_factory=list)
     filas: list = field(default_factory=list)
     paginas: list = field(default_factory=list)
@@ -157,6 +163,7 @@ class Documento:
     pruebas: list = field(default_factory=list)
     avisos: list = field(default_factory=list)
     no_incluidos: list = field(default_factory=list)   # estados detectados pero no extraídos
+    no_leidos: list = field(default_factory=list)      # estados del informe que fallaron al descargarse o leerse
     fuente_sec: str = ""             # descripción de la fuente usada para verificar
     error: str = ""
     origen: str = "PDF"              # PDF | SEC (descarga directa de datos estructurados)

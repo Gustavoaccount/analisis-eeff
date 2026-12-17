@@ -252,6 +252,7 @@ columna:
 
 | Hoja | Contenido |
 |---|---|
+| `Gráficos` | El resultado en una página, para quien no sabe de finanzas |
 | `Estados` | Las cifras de los 10-K, en USD millones |
 | `Datos` | Las partidas clave (ventas, EBIT, deuda…) y de dónde sale cada una |
 | `Ratios` | Liquidez, solvencia, rentabilidad, actividad y caja |
@@ -266,6 +267,22 @@ columna:
 Solo están escritos los números de `Estados` y los supuestos (en azul). Lo
 demás son fórmulas: puedes seguir cualquier resultado hasta el informe, y si
 cambias un supuesto todo se recalcula.
+
+**Hoja `Gráficos`.** Cinco respuestas con semáforo (si crece, si gana, si puede
+pagar, si su deuda es manejable y si crea valor) y seis gráficos, cada uno con
+una pregunta y su conclusión. Las frases, los colores y los gráficos salen de
+fórmulas. Debajo de la página están los datos que usan y los criterios del
+semáforo, que se pueden cambiar:
+
+| Respuesta | Verde | Amarillo | Rojo |
+|---|---|---|---|
+| Ventas por año | crecen 2% o más | entre −2% y 2% | caen más de 2% |
+| Ganancia por cada $100 vendidos | $5 o más | de $0 a $5 | pérdida |
+| Disponible por cada $1 que vence en el año | $1.20 o más | de $0.80 a $1.20 | menos de $0.80 |
+| Deuda menos efectivo, en años de EBITDA | hasta 3 | hasta 5 | más de 5 |
+| Rendimiento menos costo, por cada $100 | $1 o más | de −$1 a $1 | menos de −$1 |
+
+En bancos y aseguradoras solo aparecen los gráficos que tienen sentido.
 
 Cómo se obtiene el WACC de cada año, a su fecha de cierre:
 
@@ -407,6 +424,7 @@ SEC ──► edgar ──────────┘   (modelos)    (sumas)    
 | `hojas.py`, `hojas_series.py`, `excel.py`, `resumen.py` | Escriben los libros de Excel |
 | `analisis.py`, `hojas_analisis.py` | Localizan las partidas clave y escriben el análisis financiero |
 | `damodaran.py`, `hojas_betas.py` | Betas por industria, industria de cada empresa y sus hojas de Excel |
+| `hojas_graficos.py` | La hoja `Gráficos`: semáforo, frases y gráficos |
 | `copia_xls.py` | Copia hojas de un `.xls` antiguo con su formato y sus fórmulas |
 | `mercado.py`, `precios.py` | Tasa libre de riesgo, prima de riesgo, precio, divisiones y beta |
 | `red.py` | Consultas a sitios distintos de la SEC |

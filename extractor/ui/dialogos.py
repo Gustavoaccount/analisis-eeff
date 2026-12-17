@@ -167,7 +167,7 @@ class DialogoAnalisis(QDialog):
             if d.formulario == "10-K" and d.fin_periodo:
                 anios.setdefault(d.ticker or d.empresa, set()).add(d.anio_fiscal or d.fin_periodo.year)
         v = QVBoxLayout(self)
-        v.addWidget(etiqueta("Ratios, DuPont, análisis vertical y horizontal, WACC, ROIC y EVA", "titulo"))
+        v.addWidget(etiqueta("Gráficos, ratios, DuPont, análisis vertical y horizontal, WACC, ROIC y EVA", "titulo"))
         v.addWidget(etiqueta("Se usan los informes anuales (10-K) cargados. Cuantos más años cargues, más completa "
                              "es la evolución.", "sub"))
         for empresa, lista in anios.items():

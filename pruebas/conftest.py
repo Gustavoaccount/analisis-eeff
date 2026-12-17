@@ -8,7 +8,10 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")          # sin abrir ventanas en la pantalla
 
-from extractor import sec
+from betas_ejemplo import tabla
+
+from extractor import damodaran, mercado, sec
+from extractor.mercado import Dato, Mercado
 from extractor.modelos import Documento, EstadoFinanciero, Fila, Periodo
 
 
@@ -75,3 +78,33 @@ def anio_completo():
     trimestrales = [documento(formulario="10-Q", fin=f, meses=3 * n, ventas=25.0 * n, anio_fiscal=2025,
                               periodo_fiscal=f"Q{n}") for n, f in enumerate(cierres, start=1)]
     return [*trimestrales, documento(anio_fiscal=2025, periodo_fiscal="FY")]
+
+
+# ---- análisis financiero
+
+CIERRES = dt.date(2024, 12, 31), dt.date(2025, 12, 31)
+# betas apalancadas cuya beta desapalancada y corregida por efectivo es 1 en 2024, y 2 en 2025 (Advertising, 0.5)
+BETAS = {a: {"Advertising": 0.63, "Machinery": b, "Total Market": 1.26} for a, b in ((2024, 1.26), (2025, 2.52))}
+
+
+@pytest.fixture
+def dos_anios(monkeypatch):
+    """Un año con ventas de 100 y otro de 200, con deuda de 10 y datos de mercado fijos."""
+    docs = []
+    for cierre, ventas in zip(CIERRES, (100.0, 200.0), strict=True):
+        d = documento(fin=cierre, ventas=ventas, anio_fiscal=cierre.year, periodo_fiscal="FY", presentado=cierre)
+        esf, er = d.estado("ESF"), d.estado("ER")
+        esf.buscar("Cuentas por pagar comerciales").valores = [5.0]
+        esf.filas.insert(4, fila("Long-term debt", 10.0, estandar="Deuda a largo plazo"))
+        esf.filas.append(fila("Total equity", 35.0, estandar="Total patrimonio"))
+        esf.filas.insert(2, fila("Total current assets", 40.0, estandar="Total activo corriente"))
+        esf.filas.insert(6, fila("Total current liabilities", 20.0, estandar="Total pasivo corriente"))
+        er.filas.append(fila("Interest expense", -1.0, estandar="Gastos por intereses"))
+        er.filas.append(fila("Diluted", 10e6, estandar="Acciones promedio ponderadas diluidas", unidad="acciones"))
+        docs.append(d)
+    datos = {c: Mercado(tasa_libre=Dato(0.04, "Tesoro"), prima=Dato(0.05, "Damodaran"), beta=Dato(1.0),
+                        precio=Dato(9.0), divisiones=Dato(1.0)) for c in CIERRES}
+    monkeypatch.setattr(mercado, "consultar", lambda *_: (datos, []))
+    monkeypatch.setattr(damodaran, "tabla_para", lambda fecha: tabla(fecha.year, BETAS[fecha.year]))
+    monkeypatch.setattr(damodaran, "industria", lambda *_: ("Machinery", "Acme Inc. (NYSE:ACME)"))
+    return docs

@@ -57,8 +57,9 @@ AYUDA = (
     "cierre de la acción en ambas fechas y un gráfico por partida. Puedes guardar tu selección de "
     "partidas para repetirla con otra empresa.<br><br>"
     "<b>Análisis financiero</b><br>"
-    "Genera un Excel aparte con los informes anuales (10-K) cargados: ratios, DuPont, análisis vertical y "
-    "horizontal, WACC, ROIC y EVA. Todo son fórmulas, y los supuestos del WACC se pueden cambiar: "
+    "Genera un Excel aparte con los informes anuales (10-K) cargados: una hoja de gráficos fácil de "
+    "entender, ratios, DuPont, análisis vertical y horizontal, WACC, ROIC y EVA. Todo son fórmulas,"
+    " y los supuestos del WACC se pueden cambiar: "
     "también si usa la beta de la industria (Damodaran) o la de la empresa.<br><br>"
     "<b>Verificaciones</b><br>"
     "• Internas: cada total es la suma de sus partidas, Activo = Pasivo + Patrimonio, el flujo de "
@@ -128,7 +129,8 @@ class Ventana(QMainWindow):
         self.ac_resumen = accion("Reporte resumen", self.reporte_resumen)
         self.ac_resumen.setToolTip("Excel con la evolución de las partidas que elijas, en los informes que elijas")
         self.ac_analisis = accion("Análisis financiero", self.analisis_financiero)
-        self.ac_analisis.setToolTip("Excel con ratios, DuPont, análisis vertical y horizontal, WACC, ROIC y EVA.\n"
+        self.ac_analisis.setToolTip("Excel con gráficos, ratios, DuPont, análisis vertical y horizontal, WACC, ROIC "
+                                    "y EVA.\n"
                                     "Necesita al menos un informe anual (10-K)")
         self.ac_exportar = accion("Exportar a Excel", self.exportar, True)
 

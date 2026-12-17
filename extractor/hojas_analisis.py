@@ -3,6 +3,7 @@
 Por cada empresa con informes anuales (10-K) se escriben estas hojas, con un
 año fiscal por columna, del más antiguo al más reciente:
 
+  Gráficos    el resultado en una página, para quien no sabe de finanzas (hojas_graficos.py)
   Estados     las cifras de los 10-K, tal como las presenta la empresa
   Datos       las partidas clave, como fórmulas que leen Estados
   Ratios      liquidez, solvencia, rentabilidad, actividad y caja
@@ -31,7 +32,7 @@ from openpyxl.styles import Alignment
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
-from . import damodaran, edgar, hojas, mercado
+from . import damodaran, edgar, hojas, hojas_graficos, mercado
 from .analisis import (
     ACCIONES,
     MAGNITUDES,
@@ -39,6 +40,7 @@ from .analisis import (
     POR_ACCION,
     POR_CLAVE,
     Empresa,
+    aviso_de_apalancamiento,
     avisos_de_datos,
     preparar,
 )
@@ -184,7 +186,7 @@ class _Datos:
             suma = "+".join(estados.ref(filas_estados[k], anio) for k in partidas)
             return f"=ABS({suma})" if m.absoluto else f"={suma}"
         if m.derivada:
-            return self.f(m.derivada[0], anio, externa=False)
+            return self.f(self.empresa.como_se_calcula(m, anio)[0], anio, externa=False)
         return 0 if m.clave in OPCIONALES else None
 
     def _origen(self, m) -> str:
@@ -194,7 +196,9 @@ class _Datos:
         sin_dato = any(not h.partidas for h in e.hallazgos[m.clave])
         partes = list(nombres)
         if m.derivada and sin_dato:
-            partes.append(("Donde no figura: " if partes else "Calculado: ") + m.derivada[1])
+            formas = dict.fromkeys(e.como_se_calcula(m, n)[1] for n, h in enumerate(e.hallazgos[m.clave])
+                                   if not h.partidas)
+            partes.append(("Donde no figura: " if partes else "Calculado: ") + "; ".join(formas))
         elif sin_dato:
             partes.append("los años en cero no la presentan" if partes and m.clave in OPCIONALES else
                           "No figura en los estados: se toma cero" if m.clave in OPCIONALES else
@@ -516,7 +520,8 @@ def _hoja_wacc(wb, e: Empresa, datos: _Datos, mercados: list, industria: _Indust
 
 # --------------------------------------------------------------------------- EVA
 
-def _hoja_eva(wb, e: Empresa, datos: _Datos, hoja_wacc: _HojaAnual, f_impuesto: int, f_wacc: int):
+def _hoja_eva(wb, e: Empresa, datos: _Datos, hoja_wacc: _HojaAnual, f_impuesto: int, f_wacc: int) -> tuple:
+    """Devuelve (hoja, fila del ROIC, fila del WACC)."""
     h = _HojaAnual(wb, e, "EVA", [
         "¿Gana la empresa más de lo que cuesta el capital que usa? Si el ROIC supera al WACC, crea valor; si no, lo "
         "destruye, aunque tenga utilidades.",
@@ -557,6 +562,7 @@ def _hoja_eva(wb, e: Empresa, datos: _Datos, hoja_wacc: _HojaAnual, f_impuesto: 
     h.terminar()
     if len(e.anios) > 1:
         _graficar_roic(h, roic, wacc)
+    return h, roic, wacc
 
 
 def _graficar_roic(h: _HojaAnual, roic: int, wacc: int):
@@ -634,6 +640,8 @@ def _industrias(empresas: list, avisos: list) -> dict:
 def _escribir_empresa(wb, e: Empresa, industria: _Industria | None, betas: HojasBetas | None, correo: str,
                       avisos: list):
     """`industria` es None si no se calcula el WACC."""
+    graficos = hojas.nueva_hoja(wb, hojas.nombre_de_hoja(e.clave, hojas_graficos.SUFIJO), color=hojas_graficos.COLOR)
+    eva = None
     estados, filas = _hoja_estados(wb, e)
     datos = _Datos(wb, e, estados, filas)
     avisos += avisos_de_datos(e)
@@ -645,8 +653,11 @@ def _escribir_empresa(wb, e: Empresa, industria: _Industria | None, betas: Hojas
         avisos.append(f"{e.clave} es una entidad financiera: no se calculan WACC, ROIC ni EVA, porque en un banco o "
                       "una aseguradora la deuda es parte del negocio. Algunos ratios también quedan vacíos.")
     elif industria:
-        hoja, impuesto, wacc = _hoja_wacc(wb, e, datos, _mercados(e, correo, avisos), industria, betas)
-        _hoja_eva(wb, e, datos, hoja, impuesto, wacc)
+        mercados = _mercados(e, correo, avisos)
+        avisos += filter(None, [aviso_de_apalancamiento(e, mercados)])
+        hoja, impuesto, wacc = _hoja_wacc(wb, e, datos, mercados, industria, betas)
+        eva = _hoja_eva(wb, e, datos, hoja, impuesto, wacc)
+    hojas_graficos.escribir(graficos, e, datos, eva)
     if len(e.anios) == 1:
         avisos.append(f"{e.clave} solo tiene un informe anual: el análisis horizontal y los cambios quedan vacíos.")
 
@@ -672,7 +683,7 @@ def exportar(docs: list, ruta: str, con_mercado: bool = True, correo: str = ""):
         _escribir_empresa(wb, e, industrias.get(e.clave), betas, correo, avisos)
     for ws in originales:
         wb.move_sheet(ws, len(wb.sheetnames))
-    wb.active = wb.sheetnames.index(hojas.nombre_de_hoja(empresas[0].clave, "Ratios"))
+    wb.active = wb.sheetnames.index(hojas.nombre_de_hoja(empresas[0].clave, hojas_graficos.SUFIJO))
     wb.properties.created = dt.datetime.now()
     hojas.guardar(wb, ruta)
     return ruta, avisos

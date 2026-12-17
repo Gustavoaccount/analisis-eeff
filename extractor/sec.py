@@ -215,7 +215,7 @@ _TIPO_UNIDAD = {"monetario": "USD", "por_accion": "USD/shares", "acciones": "sha
 
 def tolerancia(fila: Fila, est: EstadoFinanciero) -> float:
     """Diferencia admitida entre la cifra impresa (redondeada) y la oficial, en importe completo."""
-    return 0.0051 if fila.unidad == "por_accion" else max(0.51 * fila.multiplicador(est), 0.51)
+    return 0.0051 if fila.unidad == "por_accion" else max(0.51 * fila.multiplicador_sec(est), 0.51)
 
 
 def _del_periodo(hechos: dict, clave) -> list:
@@ -247,7 +247,7 @@ def _comparar_celda(hechos: dict, est: EstadoFinanciero, fila: Fila, c: int, eti
     periodo = est.periodos[c]
     if periodo.fin is None or periodo.meses is None:
         return "no_disponible", etiqueta_previa, None
-    mult, tol = fila.multiplicador(est), tolerancia(fila, est)
+    mult, tol = fila.multiplicador_sec(est), tolerancia(fila, est)
     importe = fila.valores[c] * mult
     esperadas = ETIQUETAS_XBRL.get(fila.estandar, [])
     candidatos = _candidatos(hechos, fila, periodo)
@@ -325,7 +325,7 @@ def corregir_celda(doc: Documento, est: EstadoFinanciero, fila: Fila, c: int, va
     fila.editadas.add(c)
     oficial = fila.valor_sec.pop(c, None)
     confirmada = (valor is not None and oficial is not None
-                  and abs(abs(oficial) - abs(valor)) * fila.multiplicador(est) <= tolerancia(fila, est))
+                  and abs(abs(oficial) - abs(valor)) * fila.multiplicador_sec(est) <= tolerancia(fila, est))
     if c < len(fila.sec):
         fila.sec[c] = "coincide" if confirmada else ""
         if not confirmada:

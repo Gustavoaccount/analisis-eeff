@@ -1,16 +1,21 @@
 """Calcula las fórmulas de los libros que genera el programa, para poder probarlas sin Excel.
 
 Entiende solo lo que usan esas fórmulas: operaciones, comparaciones, referencias a celdas y las
-funciones IF, IFERROR, COUNT, SUM, ABS, MAX, MIN, INDEX y MATCH (exacto, en una columna).
+funciones IF, IFERROR, COUNT, SUM, ABS, MAX, MIN, N, ISNUMBER, FIXED, INDEX y MATCH (exacto, en una columna).
 """
 import operator
 import re
 
 _TOKEN = re.compile(r"""\s*(?:(?P<texto>"[^"]*")|(?P<celda>(?:'[^']+'!)?\$?[A-Z]{1,3}\$?\d+)"""
-                    r"""|(?P<numero>\d+(?:\.\d+)?)|(?P<funcion>[A-Z]+)(?=\()|(?P<signo><=|>=|<>|[-+*/^(),<>=:]))""")
+                    r"""|(?P<numero>\d+(?:\.\d+)?)|(?P<funcion>[A-Z]+)(?=\()|(?P<signo><=|>=|<>|[-+*/^(),<>=:&]))""")
 _OPERACIONES = {"+": operator.add, "-": operator.sub, "*": operator.mul, "/": operator.truediv, "^": operator.pow,
-                "=": operator.eq, "<": operator.lt, ">": operator.gt, "<=": operator.le, ">=": operator.ge}
-_PRECEDENCIA = (("=", "<", ">", "<=", ">="), ("+", "-"), ("*", "/"), ("^",))
+                "=": operator.eq, "<": operator.lt, ">": operator.gt, "<=": operator.le, ">=": operator.ge,
+                "&": lambda a, b: _texto(a) + _texto(b)}
+_PRECEDENCIA = (("=", "<", ">", "<=", ">="), ("&",), ("+", "-"), ("*", "/"), ("^",))
+
+
+def _texto(v) -> str:
+    return "" if v is None else f"{v:g}" if isinstance(v, (int, float)) else str(v)
 
 
 class Libro:
@@ -118,6 +123,13 @@ class _Formula:
                 return argumentos[0]()
             except (ZeroDivisionError, TypeError, ValueError):
                 return argumentos[1]()
+        if nombre == "ISNUMBER":
+            return isinstance(argumentos[0](), (int, float))
+        if nombre == "N":
+            v = argumentos[0]()
+            return v if isinstance(v, (int, float)) else 0
+        if nombre == "FIXED":
+            return f"{argumentos[0]():,.{int(argumentos[1]())}f}"
         if nombre == "MATCH":
             return argumentos[1]().index(argumentos[0]()) + 1
         if nombre == "INDEX":

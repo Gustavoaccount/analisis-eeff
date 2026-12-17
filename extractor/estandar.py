@@ -32,6 +32,7 @@ _NO_CORR = r"non-?current|long-?term"
 REGLAS = [
     # ------------------------------------------------------------ Estado de resultados
     (("ER",), r"^(total )?(net )?(revenues?|sales)(, net)?$|^total net (sales|revenues?)$|^net (sales|revenues?)$", r"", "Ingresos totales"),
+    (("ER",), r"^(total )?operating revenues?$", r"", "Ingresos totales"),
     (("ER",), r"^total costs? of (sales|revenues?|goods sold)|^costs? of (sales|revenues?|goods sold)( and services)?$", r"", "Costo de ventas"),
     (("ER",), r"^gross (margin|profit)", r"", "Utilidad bruta"),
     (("ER",), r"^research(,| and) development|^research, development", r"", "Gastos de investigación y desarrollo"),
@@ -42,10 +43,10 @@ REGLAS = [
     (("ER",), r"^total operating expenses|^total costs and expenses", r"", "Total gastos operativos"),
     (("ER",), r"^operating (income|loss|\(loss\) income|income \(loss\))|^(income|loss|income \(loss\)) from operations", r"", "Utilidad operativa"),
     (("ER",), r"^interest (and other )?income", r"", "Ingresos por intereses"),
-    (("ER",), r"^interest expense", r"", "Gastos por intereses"),
+    (("ER",), r"^interest expense|^interest and (debt expense|other financial charges)", r"", "Gastos por intereses"),
     (("ER",), r"^other (income|expense|\(expense\)|income/\(expense\)|\(expense\) income|income \(expense\))", r"", "Otros ingresos (gastos), neto"),
     (("ER",), r"^(income|loss|income \(loss\)) before (provision for |benefit from |\(?provision for\)? ?)?(\(benefit from\) )?income taxes|before income taxes$|^(income|loss|earnings)( \(loss\))? before taxes$", r"", "Utilidad antes de impuestos"),
-    (("ER",), r"^(provision for|benefit from|\(benefit from\) provision for|provision for \(benefit from\)) (\(benefit from\) )?income taxes|^income tax(es)? (expense|provision|benefit)|^provision for (\(benefit from\) )?taxes", r"", "Impuesto a la renta"),
+    (("ER",), r"^(provision for|benefit from|\(benefit from\) provision for|provision for \(benefit from\)) (\(benefit from\) )?income taxes|^income tax(es)? (expense|provision|benefit)|^provision for (\(benefit from\) )?taxes|^income taxes$|^provision for/\(benefit from\) income taxes", r"", "Impuesto a la renta"),
     (("ER",), r"attributable to (non-?controlling|redeemable)", r"", "Utilidad neta atribuible a participaciones no controladoras"),
     (("ER",), r"^net (income|loss|income \(loss\)|\(loss\) income) attributable to", r"", "Utilidad neta atribuible a accionistas comunes"),
     (("ER", "ERI", "EFE"), r"^net (income|loss|income \(loss\)|\(loss\) income|earnings)$|^net income including non-?controlling", r"", "Utilidad neta"),
@@ -92,8 +93,8 @@ REGLAS = [
     (("ESF",), r"^deferred revenue", r"", "Ingresos diferidos corrientes"),
     (("ESF",), r"^commercial paper", r"", "Papeles comerciales"),
     (("ESF",), r"^term debt$", _NO_CORR, "Deuda a largo plazo"),
-    (("ESF",), r"^long-?term debt(?!.*due within)|^debt and finance leases, net of current", r"", "Deuda a largo plazo"),
-    (("ESF",), r"^term debt$|^current (portion|maturities|installments) of (long-?term )?debt|^short-?term debt|^short-?term borrowings|^long-?term debt due within", r"", "Deuda a corto plazo (porción corriente)"),
+    (("ESF",), r"^long-?term debt(?!.*due within)(?!,? current (maturities|portion))|^debt and finance leases, net of current", r"", "Deuda a largo plazo"),
+    (("ESF",), r"^term debt$|^current (portion|maturities|installments) of (long-?term )?debt|^short-?term debt|^short-?term borrowings|^long-?term debt( due within|,? current (maturities|portion))", r"", "Deuda a corto plazo (porción corriente)"),
     (("ESF",), r"^other current liabilities", r"", "Otros pasivos corrientes"),
     (("ESF",), r"^other (non-?current|long-?term) liabilities", r"", "Otros pasivos no corrientes"),
     (("ESF",), r"^(retained earnings|accumulated deficit)", r"", "Resultados acumulados"),
@@ -148,6 +149,13 @@ ETIQUETAS_XBRL = {
     "Flujo de efectivo de actividades de financiamiento": ["NetCashProvidedByUsedInFinancingActivities"],
     "Utilidad por acción básica": ["EarningsPerShareBasic"],
     "Utilidad por acción diluida": ["EarningsPerShareDiluted"],
+}
+
+# Conceptos que dicen sin duda qué cuenta es, aunque el nombre de la partida sea ambiguo: «Long-term
+# debt, current maturities» vence dentro del año
+CONCEPTOS_INEQUIVOCOS = {
+    "LongTermDebtCurrent": "Deuda a corto plazo (porción corriente)",
+    "LongTermDebtNoncurrent": "Deuda a largo plazo",
 }
 
 

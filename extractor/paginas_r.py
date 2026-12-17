@@ -13,7 +13,7 @@ import re
 from dataclasses import dataclass
 from html.parser import HTMLParser
 
-from .estandar import ETIQUETAS_XBRL, FLUJOS, estandarizar
+from .estandar import CONCEPTOS_INEQUIVOCOS, ETIQUETAS_XBRL, FLUJOS, estandarizar
 from .modelos import EstadoFinanciero, Fila, Periodo
 from .textos import MESES, NOMBRES_ESCALA, numero_de_texto, sin_caracteres_de_control, tipo_de_titulo
 
@@ -30,6 +30,9 @@ _RE_DURACION = re.compile(r"(\d+)\s+Months?\s+Ended", re.I)
 _RE_FECHA = re.compile(r"([A-Z][a-z]{2,8})\.?\s+(\d{1,2}),\s+(\d{4})")
 _RE_SUFIJO_UNIDAD = re.compile(r"\s*\((in (dollars|usd) per share|in shares|usd per share|\$ per share)\)\s*$", re.I)
 _RE_SUFIJO_XBRL = re.compile(r"\s*\[(Abstract|Member|Line Items|Table|Axis|Domain)\]$")
+# cada cifra enlaza con su ficha, al final de la página, que dice de qué tipo es
+_RE_FICHA = re.compile(r'id="defref_([^"]+)"(.*?)(?=id="defref_|\Z)', re.S)
+_RE_TIPO_DE_DATO = re.compile(r"Data Type:.*?<td[^>]*>\s*[\w-]+:(\w+)ItemType", re.S)
 _RE_RENGLON_TECNICO = re.compile(r"^statement.*\b(abstract|line items|table)\b", re.I)
 
 
@@ -65,6 +68,8 @@ def estados_del_indice(xml: str) -> list:
         if tipo and tipo not in vistos:
             vistos.add(tipo)
             hallados.append((tipo, titulo, archivo))
+    if "ER" not in vistos:                 # T-Mobile presenta un solo estado, el de resultados integrales
+        hallados = [("ER" if tipo == "ERI" else tipo, titulo, archivo) for tipo, titulo, archivo in hallados]
     return hallados
 
 
@@ -265,7 +270,22 @@ def _leer_renglones(cuerpo: list, ncol: int) -> list:
     return renglones
 
 
-def _unidad(r: _Renglon) -> str:
+def _unidades_declaradas(pagina: str) -> dict:
+    """{concepto: unidad} según la ficha de cada concepto."""
+    unidades = {}
+    for referencia, ficha in _RE_FICHA.findall(pagina):
+        tipo = _RE_TIPO_DE_DATO.search(ficha)
+        tipo = tipo.group(1) if tipo else ""
+        unidad = {"monetary": "monetario", "shares": "acciones"}.get(tipo, "por_accion" if tipo[:3] == "per" else "")
+        if unidad and tipo != "percent":
+            unidades[_concepto(referencia)] = unidad
+    return unidades
+
+
+def _unidad(r: _Renglon, declaradas: dict) -> str:
+    declarada = next((declaradas[c] for c in map(_concepto, r.referencias) if c in declaradas), None)
+    if declarada:
+        return declarada
     bajo = r.etiqueta.lower()
     if "per share" in bajo or re.search(r"PerShare|PerUnit", r.concepto):
         return "por_accion"
@@ -275,7 +295,7 @@ def _unidad(r: _Renglon) -> str:
     return "monetario"
 
 
-def _interpretar_renglones(est: EstadoFinanciero, renglones: list):
+def _interpretar_renglones(est: EstadoFinanciero, renglones: list, unidades: dict):
     """Renglones -> filas con su sección, unidad y cuenta estándar."""
     ncol = len(est.periodos)
     seccion, en_desglose = "", False
@@ -295,14 +315,17 @@ def _interpretar_renglones(est: EstadoFinanciero, renglones: list):
             # otros renglones sin importes (p. ej. "Commitments and contingencies") no abren sección
             est.filas.append(Fila(etiqueta=titulo, es_seccion=True, valores=[None] * ncol))
             continue
-        unidad = _unidad(r)
+        unidad = _unidad(r, unidades)
         fila = Fila(etiqueta=etiqueta, seccion=seccion, valores=r.valores, unidad=unidad,
                     es_total=bool(re.match(r"^(sub)?total\b", etiqueta, re.I)) and not en_desglose,
                     nivel=1 if seccion else 0, desglose=en_desglose, sec=[""] * ncol,
                     etiqueta_xbrl=[_concepto(ref) for ref in r.referencias])
         # los desgloses y el número de acciones del balance no tienen cuenta estándar
         if not en_desglose and (unidad == "monetario" or est.tipo == "ER"):
-            fila.estandar = estandarizar(est.tipo, seccion, etiqueta, unidad) or _POR_ETIQUETA.get(r.concepto, "")
+            fila.estandar = (CONCEPTOS_INEQUIVOCOS.get(r.concepto) or estandarizar(est.tipo, seccion, etiqueta, unidad)
+                             or _POR_ETIQUETA.get(r.concepto, ""))
+            if unidad == "por_accion" and "DiscontinuedOperation" in r.concepto:
+                fila.estandar = ""         # solo una parte de la utilidad por acción
         est.filas.append(fila)
         if not en_desglose and (fila.es_total or fila.estandar in FLUJOS):
             seccion = ""                   # un total cierra el grupo que lo precede
@@ -325,9 +348,41 @@ def _identificar_flujos(est: EstadoFinanciero):
             elegida.estandar = cuenta
 
 
+def _quitar_columna_de_saldos(est: EstadoFinanciero):
+    """A veces la SEC añade al flujo una columna sin duración, con el efectivo inicial del año más antiguo.
+
+    Ese saldo se lleva a su sitio y la columna se quita.
+    """
+    sobran = [c for c, p in enumerate(est.periodos) if p.fin and p.meses is None]
+    if not sobran or len(sobran) == len(est.periodos):
+        return
+    con_cifra = [f for f in est.filas_datos() if any(f.valores[c] is not None for c in sobran)]
+    if any("Cash" not in "".join(f.etiqueta_xbrl) for f in con_cifra):
+        return                             # trae algo más que el efectivo: se deja para que se revise
+    inicial = est.buscar("Efectivo al inicio del período")
+    for c in sobran:
+        saldo = next((f.valores[c] for f in con_cifra if f.valores[c] is not None), None)
+        for k, p in enumerate(est.periodos):
+            if inicial and p.fin and p.meses and inicial.valores[k] is None and abs(
+                    (p.fin - est.periodos[c].fin).days - p.meses * 30.44) <= 12:
+                inicial.valores[k] = saldo
+    quedan = [c for c in range(len(est.periodos)) if c not in sobran]
+    est.periodos = [est.periodos[c] for c in quedan]
+    for f in est.filas:
+        f.valores = [f.valores[c] for c in quedan]
+        if not f.es_seccion:
+            f.sec, f.etiqueta_xbrl = [f.sec[c] for c in quedan], [f.etiqueta_xbrl[c] for c in quedan]
+
+
 def _quitar_cuentas_repetidas(est: EstadoFinanciero):
-    """Una misma cuenta estándar no debe repetirse: se conserva solo en la primera fila."""
-    vistas = set()
+    """Una misma cuenta estándar no debe repetirse: se conserva solo en la primera fila.
+
+    Si una de las filas es el total de las otras («Total cost of sales» de AMD), es la que vale.
+    """
+    vistas, con_total = set(), {f.estandar for f in est.filas_datos() if f.es_total and f.estandar}
+    for fila in est.filas_datos():
+        if not fila.es_total and fila.estandar in con_total & {"Ingresos totales", "Costo de ventas"}:
+            fila.estandar = ""
     for fila in est.filas_datos():
         if fila.estandar in vistas:
             fila.estandar = ""
@@ -335,10 +390,34 @@ def _quitar_cuentas_repetidas(est: EstadoFinanciero):
             vistas.add(fila.estandar)
 
 
+def _corregir_escala_de_acciones(est: EstadoFinanciero):
+    """Algunas empresas declaran «721.9» acciones sin decir que son millones (McDonald's).
+
+    Se deduce comparando con la utilidad neta y la utilidad por acción, y solo si la relación es de
+    mil o de un millón en todas las columnas.
+    """
+    neta = est.buscar("Utilidad neta")
+    for clase in ("diluida", "básica"):
+        acciones, por_accion = est.buscar(f"Acciones promedio ponderadas {clase}s"), est.buscar(
+            f"Utilidad por acción {clase}")
+        if not (neta and acciones and por_accion):
+            continue
+        razones = [n * est.escala / u / (a * est.escala_acciones)
+                   for n, u, a in zip(neta.valores, por_accion.valores, acciones.valores, strict=True) if n and u and a]
+        for factor in (1000, 1000000):
+            if razones and all(abs(r / factor - 1) < 0.1 for r in razones):
+                est.correccion_acciones = factor
+                est.escala_acciones *= factor
+                unidad = "millones" if factor > 1000 else "miles"
+                est.avisos.append("La empresa declaró a la SEC el número de acciones sin indicar que está en "
+                                  f"{unidad}; se corrigió según la utilidad por acción.")
+                return
+
+
 def leer_estado(pagina: bytes, tipo: str, titulo: str, formulario: str = "") -> EstadoFinanciero | None:
     """Convierte una página R de la SEC en un EstadoFinanciero (o None si no es una tabla válida)."""
-    lector = _Tabla()
-    lector.feed(pagina.decode("utf-8", errors="replace"))
+    lector, texto = _Tabla(), pagina.decode("utf-8", errors="replace")
+    lector.feed(texto)
     encabezado = [f for f in lector.filas if any(c["tag"] == "th" for c in f["celdas"])]
     cuerpo = [f for f in lector.filas if all(c["tag"] != "th" for c in f["celdas"])]
     if not encabezado:
@@ -349,8 +428,11 @@ def leer_estado(pagina: bytes, tipo: str, titulo: str, formulario: str = "") -> 
     est.periodos = _leer_periodos(encabezado, tipo, formulario)
     if not est.periodos:
         return None
-    _interpretar_renglones(est, _leer_renglones(cuerpo, len(est.periodos)))
+    _interpretar_renglones(est, _leer_renglones(cuerpo, len(est.periodos)), _unidades_declaradas(texto))
     if tipo == "EFE":
         _identificar_flujos(est)
+        _quitar_columna_de_saldos(est)
     _quitar_cuentas_repetidas(est)
+    if tipo == "ER":
+        _corregir_escala_de_acciones(est)
     return est if len(est.filas_datos()) >= 3 else None
